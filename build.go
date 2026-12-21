@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"hypercube/plans"
+	"autonaut.tools/hypercube/plans"
 )
 
 // The Linux root every schematic's plans start from: Alpine's minirootfs,

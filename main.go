@@ -29,7 +29,7 @@ import (
 	"strings"
 	"syscall"
 
-	"hypercube/plans"
+	"autonaut.tools/hypercube/plans"
 )
 
 const usage = `usage: hypercube <command> <schematic>

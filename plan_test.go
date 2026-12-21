@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"hypercube/plans"
+	"autonaut.tools/hypercube/plans"
 )
 
 const (
