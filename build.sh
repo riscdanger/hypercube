@@ -1,4 +1,4 @@
-# build.sh: installs Go in viber9's layer of a harness's root. build.plan
+# build.sh: installs Go in hypercube's layer of a harness's root. build.plan
 # runs it, as root in Alpine, where every write to the root lands in the
 # layer.
 #

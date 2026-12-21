@@ -1,7 +1,7 @@
-# build.plan: the machine that builds viber9's layer of a harness's Linux
+# build.plan: the machine that builds hypercube's layer of a harness's Linux
 # root, with what an agent needs to work on this repository: Go.
 #
-# viber9 makes the machine: the harness's root, read-only, under an empty
+# hypercube makes the machine: the harness's root, read-only, under an empty
 # layer that takes the build's writes; this directory, read-only, at
 # /mnt/term/cwd; and Alpine's packages for a network. These lines are added
 # to it.

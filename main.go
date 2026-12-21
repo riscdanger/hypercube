@@ -1,4 +1,4 @@
-// Command viber9 builds and runs h9 machines for coding harnesses, one
+// Command hypercube builds and runs h9 machines for coding harnesses, one
 // machine to a harness, on the project it is run in.
 //
 // A schematic, a directory of schematics/, is a harness's machine as h9
@@ -29,10 +29,10 @@ import (
 	"strings"
 	"syscall"
 
-	"viber9/plans"
+	"hypercube/plans"
 )
 
-const usage = `usage: viber9 <command> <schematic>
+const usage = `usage: hypercube <command> <schematic>
 
   build [-f] <schematic>   build the machine's Linux root: Alpine, the layer
                            the schematic's build.plan installs the harness
@@ -49,13 +49,13 @@ const usage = `usage: viber9 <command> <schematic>
                            builds the harness's layer; -p the one that
                            builds this directory's
 
-viber9 is "go run ." in its own directory, or anywhere the program that
+hypercube is "go run ." in its own directory, or anywhere the program that
 "go build" makes there. Under a schematic's name, as a link to that program
 named claude9 is, it is "run" for that schematic.
 
 A schematic is a directory of schematics/, such as claude9. The project is
 the working directory: its AGENTS.plan adds lines to the schematic's.
-h9 is $H9, else h9 on $PATH. viber9's directory is $VIBER9, else the one
+h9 is $H9, else h9 on $PATH. hypercube's directory is $HYPERCUBE, else the one
 the program is in, else the working directory or one above it.
 `
 
@@ -65,7 +65,7 @@ const (
 	buildPlanFile   = "build.plan"  // the machine that builds a layer, and what a project adds to its own
 	credentialsFile = "credentials" // the host's variables a schematic's machine gets
 
-	// The Linux roots, in vmDir. In viber9's directory: baseDir, for every
+	// The Linux roots, in vmDir. In hypercube's directory: baseDir, for every
 	// machine, and under each schematic's name layerDir, its harness. In a
 	// project, under each schematic's name: what its machine keeps there.
 	vmDir        = ".vm"
@@ -77,7 +77,7 @@ const (
 	homeDir      = "home"          // the machine's /root
 
 	// added is what a line of a plan is from when no file holds it.
-	added = "viber9"
+	added = "hypercube"
 )
 
 func main() {
@@ -87,7 +87,7 @@ func main() {
 		os.Exit(exit.ExitCode())
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "viber9:", err)
+		fmt.Fprintln(os.Stderr, "hypercube:", err)
 		os.Exit(1)
 	}
 }
@@ -174,14 +174,14 @@ func h9Binary() (string, error) {
 	return path, nil
 }
 
-// topDir returns viber9's directory, the one that holds schematics/:
-// $VIBER9, else the nearest at or above the program's own file, where go
+// topDir returns hypercube's directory, the one that holds schematics/:
+// $HYPERCUBE, else the nearest at or above the program's own file, where go
 // build leaves it and where a link to it leads, else the nearest at or
 // above the working directory, as under go run.
 func topDir() (string, error) {
-	if dir := os.Getenv("VIBER9"); dir != "" {
+	if dir := os.Getenv("HYPERCUBE"); dir != "" {
 		if !isDir(filepath.Join(dir, schematicsDir)) {
-			return "", fmt.Errorf("$VIBER9 is %s, which has no %s/", dir, schematicsDir)
+			return "", fmt.Errorf("$HYPERCUBE is %s, which has no %s/", dir, schematicsDir)
 		}
 		return filepath.Abs(dir)
 	}
@@ -206,7 +206,7 @@ func topDir() (string, error) {
 			dir = parent
 		}
 	}
-	return "", fmt.Errorf("no %s/ at or above this program or the working directory: set $VIBER9 to viber9's directory", schematicsDir)
+	return "", fmt.Errorf("no %s/ at or above this program or the working directory: set $HYPERCUBE to hypercube's directory", schematicsDir)
 }
 
 func isDir(name string) bool {
@@ -251,7 +251,7 @@ func checkSchematic(top, name string) error {
 // A machine is h9 on the plans of a schematic, for a project.
 type machine struct {
 	h9 string // the h9 binary
-	// top is viber9's directory: it holds schematics/ and, in its vmDir,
+	// top is hypercube's directory: it holds schematics/ and, in its vmDir,
 	// the roots every project's machines share.
 	top string
 	// dir is the project, the directory the machine works on. h9 runs in
@@ -400,11 +400,11 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 }
 
 // rooted returns p with the roots every project shares named by their
-// paths in top's vmDir. A schematic's plan names them from viber9's
+// paths in top's vmDir. A schematic's plan names them from hypercube's
 // directory, and h9 runs in the project.
 func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 	if strings.Contains(m.top, ":") {
-		return p, fmt.Errorf("viber9 is in %s, and a plan's dir line can't name a path with a ':'", m.top)
+		return p, fmt.Errorf("hypercube is in %s, and a plan's dir line can't name a path with a ':'", m.top)
 	}
 	shared := map[string]string{
 		filepath.Join(vmDir, baseDir):          m.shared(baseDir),
@@ -523,7 +523,7 @@ func (m *machine) prepare() error {
 // harness's layer, or the project's.
 func (m *machine) ready() error {
 	if _, err := os.Stat(m.shared(m.name, stampFile)); err != nil {
-		return fmt.Errorf("%s isn't built: viber9 build %s", m.name, m.name)
+		return fmt.Errorf("%s isn't built: hypercube build %s", m.name, m.name)
 	}
 	wants, err := m.projectWants()
 	if err != nil || wants == "" {
@@ -532,11 +532,11 @@ func (m *machine) ready() error {
 	project := filepath.Base(m.dir)
 	switch got, err := os.ReadFile(m.vm(projectStamp)); {
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%s's layer on %s isn't built: viber9 build %s", project, m.name, m.name)
+		return fmt.Errorf("%s's layer on %s isn't built: hypercube build %s", project, m.name, m.name)
 	case err != nil:
 		return err
 	case string(got) != wants:
-		return fmt.Errorf("%s's layer on %s is older than its %s, or than %s's layer: viber9 build %s", project, m.name, buildPlanFile, m.name, m.name)
+		return fmt.Errorf("%s's layer on %s is older than its %s, or than %s's layer: hypercube build %s", project, m.name, buildPlanFile, m.name, m.name)
 	}
 	return nil
 }

@@ -4,7 +4,7 @@
 #   go run . print -b claude9     this plan in full
 #
 # h9 resolves relative paths from the directory it runs in: for this plan
-# viber9's own, two above this file.
+# hypercube's own, two above this file.
 
 # The Linux root, #L: Alpine, read-only, and over it the layer, which takes
 # every write to the root: what build.sh installs lands in .vm/claude9/layer

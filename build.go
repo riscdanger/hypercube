@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"viber9/plans"
+	"hypercube/plans"
 )
 
 // The Linux root every schematic's plans start from: Alpine's minirootfs,
@@ -62,7 +62,7 @@ func (m *machine) buildBase(ctx context.Context) error {
 	}
 	branch := "v" + alpineVersion[:strings.LastIndex(alpineVersion, ".")]
 	url := fmt.Sprintf("%s/%s/releases/%s/alpine-minirootfs-%s-%s.tar.gz", alpineMirror, branch, pin.arch, alpineVersion, pin.arch)
-	fmt.Fprintln(m.stderr, "viber9: fetching", url)
+	fmt.Fprintln(m.stderr, "hypercube: fetching", url)
 	tarball, err := fetch(ctx, url, pin.sha256)
 	if err != nil {
 		return err
@@ -115,7 +115,7 @@ func fetch(ctx context.Context, url, sum string) ([]byte, error) {
 func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	stamp, layer := m.shared(m.name, stampFile), m.shared(m.name, layerDir)
 	if _, err := os.Stat(stamp); err == nil && !force {
-		fmt.Fprintf(m.stderr, "viber9: %s is built: build -f builds its layer again\n", m.name)
+		fmt.Fprintf(m.stderr, "hypercube: %s is built: build -f builds its layer again\n", m.name)
 		return nil
 	}
 	if err := empty(stamp, layer); err != nil {
@@ -142,7 +142,7 @@ func empty(stamp, layer string) error {
 }
 
 // buildCommand returns h9 on the schematic's build.plan, running prog in
-// place of the plan's run line when there is one. It runs in viber9's
+// place of the plan's run line when there is one. It runs in hypercube's
 // directory, which the plan's paths are from.
 func (m *machine) buildCommand(ctx context.Context, prog ...string) *exec.Cmd {
 	args := []string{"--plan", filepath.Join(schematicsDir, m.name, buildPlanFile)}
@@ -168,7 +168,7 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 		return own, err
 	}
 	if strings.Contains(m.top, ":") {
-		return own, fmt.Errorf("viber9 is in %s, and a plan's dir line can't name a path with a ':'", m.top)
+		return own, fmt.Errorf("hypercube is in %s, and a plan's dir line can't name a path with a ':'", m.top)
 	}
 	return m.hidden(plans.New().From(added).
 		Dir(m.shared(baseDir), "#L", plans.RO).
@@ -215,7 +215,7 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	}
 	project, stamp := filepath.Base(m.dir), m.vm(projectStamp)
 	if got, err := os.ReadFile(stamp); err == nil && string(got) == wants && !force {
-		fmt.Fprintf(m.stderr, "viber9: %s's layer on %s is built: build -f builds it again\n", project, m.name)
+		fmt.Fprintf(m.stderr, "hypercube: %s's layer on %s is built: build -f builds it again\n", project, m.name)
 		return nil
 	}
 	if err := m.prepare(); err != nil {
@@ -224,7 +224,7 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if err := empty(stamp, m.vm(projectDir)); err != nil {
 		return err
 	}
-	fmt.Fprintf(m.stderr, "viber9: building %s's layer on %s\n", project, m.name)
+	fmt.Fprintf(m.stderr, "hypercube: building %s's layer on %s\n", project, m.name)
 	cmd, err := m.projectCommand(ctx)
 	if err != nil {
 		return err

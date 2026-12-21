@@ -115,7 +115,7 @@ func TestLayer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := harness.From("viber9").Dir("./project", "#L", RO).Layer(project).From("viber9").DenyRead("./.git").ToPlan()
+	plan, err := harness.From("hypercube").Dir("./project", "#L", RO).Layer(project).From("hypercube").DenyRead("./.git").ToPlan()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestLayer(t *testing.T) {
 dir './alpine:#L:ro'
 tmp '#L:up'
 
-# viber9
+# hypercube
 dir './project:#L:ro'
 
 # harness.plan
@@ -135,7 +135,7 @@ memory 8G
 netallow tcp!proxy.golang.org!443
 env TERM=dumb
 
-# viber9
+# hypercube
 deny read ./.git
 `
 	if plan != want {

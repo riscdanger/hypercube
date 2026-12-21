@@ -112,7 +112,7 @@ func TestFetchStatus(t *testing.T) {
 	}
 }
 
-// buildLayer runs the schematic's build plan on an empty layer, in viber9's
+// buildLayer runs the schematic's build plan on an empty layer, in hypercube's
 // directory, and builds a layer again only when the last build failed or
 // under force.
 func TestBuildLayer(t *testing.T) {
@@ -220,6 +220,6 @@ echo run >> runs
 		t.Errorf("the home's file holds %q, %v after a build", data, err)
 	}
 	if isDir(m.shared("x9", projectDir)) {
-		t.Errorf("the project's layer is in viber9's directory")
+		t.Errorf("the project's layer is in hypercube's directory")
 	}
 }

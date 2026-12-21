@@ -1,3 +1,3 @@
-module viber9
+module hypercube
 
 go 1.27

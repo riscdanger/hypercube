@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"viber9/plans"
+	"hypercube/plans"
 )
 
 const (
@@ -35,12 +35,12 @@ const (
 	// Files of the scratch repository's roots, in /etc: one of the base,
 	// one of the schematic's layer, one of the project's, and one that
 	// both layers have.
-	baseFile    = "viber9-base"
-	harnessFile = "viber9-harness"
-	projectFile = "viber9-project"
-	bothFile    = "viber9-both"
+	baseFile    = "hypercube-base"
+	harnessFile = "hypercube-harness"
+	projectFile = "hypercube-project"
+	bothFile    = "hypercube-both"
 	// hostOnly is a variable of the environment h9 itself runs in.
-	hostOnly = "VIBER9_HOST_ONLY"
+	hostOnly = "HYPERCUBE_HOST_ONLY"
 
 	gitConfig = "[core]\n\tbare = false\n"
 )
@@ -61,7 +61,7 @@ func each(t *testing.T, test func(t *testing.T, m *machine)) {
 }
 
 // scratch returns a schematic's machine in a scratch repository, which is
-// viber9's directory and the project both: this one's schematics and its
+// hypercube's directory and the project both: this one's schematics and its
 // own plans, a Linux root as the base, a layer for the schematic and one
 // for the project, each marked as built, a home, a neighbor's home, and
 // the files the plans have rules for.
@@ -257,7 +257,7 @@ func TestPlanFiles(t *testing.T) {
 			{false, "mv " + schematicsDir + " moved"},
 			{false, "mkdir " + schematicsDir + "/new9"},
 
-			// The project's own plans, which viber9 guards, and what its
+			// The project's own plans, which hypercube guards, and what its
 			// build.plan runs, which its AGENTS.plan does.
 			{true, "cat " + planFile + " " + buildPlanFile + " build.sh"},
 			{false, "echo x >> " + planFile},
@@ -373,7 +373,7 @@ func TestPlanEnvironment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		host := map[string]string{"TERM": "viber9-term"}
+		host := map[string]string{"TERM": "hypercube-term"}
 		for _, name := range names {
 			host[name] = "it's " + name + "; a 'secret' #1"
 		}
@@ -455,7 +455,7 @@ func TestBuildPlan(t *testing.T) {
 	})
 }
 
-// print prints each plan as h9 compiles it, the machine's with what viber9
+// print prints each plan as h9 compiles it, the machine's with what hypercube
 // hides from it, and with layers as h9 gets it: each line under the file
 // it is from. It never prints a credential.
 func TestPrint(t *testing.T) {
@@ -531,7 +531,7 @@ func TestPlansRead(t *testing.T) {
 	})
 }
 
-// project returns m as the machine of a project apart from viber9's
+// project returns m as the machine of a project apart from hypercube's
 // directory: a directory with a file to work on, and the files given.
 func project(t *testing.T, m *machine, files map[string]string) *machine {
 	t.Helper()
@@ -548,8 +548,8 @@ func project(t *testing.T, m *machine, files map[string]string) *machine {
 	return &in
 }
 
-// A project apart from viber9's directory, with plans of its own. Its
-// machine works on it, and of viber9's directory has the roots alone. The
+// A project apart from hypercube's directory, with plans of its own. Its
+// machine works on it, and of hypercube's directory has the roots alone. The
 // project's AGENTS.plan adds its lines to the schematic's, its build.plan
 // builds a layer over the schematic's, and what the machine keeps is in
 // the project.
@@ -576,7 +576,7 @@ func TestProject(t *testing.T) {
 		}
 		vm := path.Join(vmDir, m.name)
 		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
-			// The project to work on, and nothing of viber9's directory.
+			// The project to work on, and nothing of hypercube's directory.
 			{true, "test $PWD = /mnt/term/cwd"},
 			{true, "cat work.txt"},
 			{true, "echo made > made-in-machine"},

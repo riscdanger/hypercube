@@ -85,7 +85,7 @@ func TestCommand(t *testing.T) {
 memory 1G
 run sh
 
-# viber9
+# hypercube
 deny read ./AGENTS.plan
 deny read ./build.plan
 deny read ./.git
@@ -119,9 +119,9 @@ env TERM=vt100
 }
 
 // A project's machine, a layer of lines at a time: the schematic's plan,
-// its shared roots named in viber9's directory; the project's layer of the
+// its shared roots named in hypercube's directory; the project's layer of the
 // root; the project's lines, of which a line a plan has one of replaces
-// the schematic's; and viber9's, a guard for each thing that would change
+// the schematic's; and hypercube's, a guard for each thing that would change
 // a machine or that git obeys.
 func TestPlan(t *testing.T) {
 	const harness = `# The machine.
@@ -172,7 +172,7 @@ env TERM=xterm
 env LANG=C.UTF-8
 run claude
 
-# viber9
+# hypercube
 deny read ./AGENTS.plan
 deny read ./build.plan
 deny read ./.git
@@ -191,7 +191,7 @@ env COLORTERM=truecolor
 		writeFile(t, filepath.Join(project, file), data, 0o644)
 	}
 	if got, want := text(true), roots+`
-# viber9
+# hypercube
 dir './.vm/x9/project:#L:ro'
 
 # schematics/x9/AGENTS.plan
@@ -206,7 +206,7 @@ memory 8G
 netallow tcp!proxy.golang.org!443
 env LANG=en_US.UTF-8
 
-# viber9
+# hypercube
 allow read ./AGENTS.plan
 allow read ./build.plan
 allow read ./.git/hooks
@@ -229,7 +229,7 @@ env X_KEY=a-secret
 		t.Fatal(err)
 	}
 	got, err := p.ToPlan()
-	if want := "# viber9\n" +
+	if want := "# hypercube\n" +
 		"dir '" + dir + "/.vm/alpine:#L:ro'\n" +
 		"dir '" + dir + "/.vm/x9/layer:#L:ro'\n" +
 		`dir './.vm/x9/project:#L:up'
@@ -246,7 +246,7 @@ env HOME=/tmp
 netallow tcp!dl.google.com!443
 run /bin/sh -c 'apk add go'
 
-# viber9
+# hypercube
 deny read ./.vm/other9
 `; err != nil || got != want {
 		t.Errorf("the plan that builds the project's layer is, %v:\n%s\nnot:\n%s", err, got, want)
@@ -277,7 +277,7 @@ deny read ./.vm/other9
 }
 
 // The program on its arguments, with a stand-in for h9: the project is the
-// working directory, viber9's directory is $VIBER9, and under a
+// working directory, hypercube's directory is $HYPERCUBE, and under a
 // schematic's name the program runs that schematic's machine.
 func TestCli(t *testing.T) {
 	dir := top(t, "x9", "dir ./.vm/alpine:#L:ro\nrun sh\n", "")
@@ -289,27 +289,27 @@ func TestCli(t *testing.T) {
 	h9 := filepath.Join(dir, "h9")
 	writeFile(t, h9, "#!/bin/sh\n{ echo \"in $(pwd -P)\"; echo \"arguments: $*\"; cat <&3; } > \"$RECORD\"\n", 0o755)
 	t.Setenv("H9", h9)
-	t.Setenv("VIBER9", dir)
+	t.Setenv("HYPERCUBE", dir)
 	t.Setenv("RECORD", record)
 	t.Setenv("TERM", "vt100")
 	t.Setenv("COLORTERM", "")
 	t.Chdir(project)
 
-	if err := cli("viber9", nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+	if err := cli("hypercube", nil); err == nil || !strings.Contains(err.Error(), "usage:") {
 		t.Errorf("with no command: %v", err)
 	}
-	if err := cli("viber9", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "viber9 build x9") {
+	if err := cli("hypercube", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "hypercube build x9") {
 		t.Errorf("a schematic that isn't built: %v", err)
 	}
 	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
 	want := "in " + project + "\narguments: --plan /dev/fd/3 -- sh -c true\n" +
 		"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.vm/alpine:#L:ro'\nrun sh\n\n" +
-		"# viber9\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
+		"# hypercube\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
 	for _, c := range []struct {
 		self string
 		args []string
 	}{
-		{"viber9", []string{"run", "x9", "sh", "-c", "true"}},
+		{"hypercube", []string{"run", "x9", "sh", "-c", "true"}},
 		{"/usr/local/bin/x9", []string{"sh", "-c", "true"}},
 	} {
 		os.Remove(record)
@@ -328,31 +328,31 @@ func TestCli(t *testing.T) {
 		t.Errorf("the project has no home for the machine")
 	}
 	if isDir(filepath.Join(dir, vmDir, "x9", homeDir)) {
-		t.Errorf("the machine's home is in viber9's directory, not the project")
+		t.Errorf("the machine's home is in hypercube's directory, not the project")
 	}
 
-	t.Setenv("VIBER9", project)
-	if err := cli("viber9", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "$VIBER9") {
-		t.Errorf("a $VIBER9 with no schematics: %v", err)
+	t.Setenv("HYPERCUBE", project)
+	if err := cli("hypercube", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "$HYPERCUBE") {
+		t.Errorf("a $HYPERCUBE with no schematics: %v", err)
 	}
 }
 
-// With no $VIBER9 and a program that isn't in viber9's directory, as
-// under go run and go test, viber9's directory is the one at or above the
+// With no $HYPERCUBE and a program that isn't in hypercube's directory, as
+// under go run and go test, hypercube's directory is the one at or above the
 // working directory.
 func TestTopDir(t *testing.T) {
 	want, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("VIBER9", "")
+	t.Setenv("HYPERCUBE", "")
 	t.Chdir(filepath.Join(schematicsDir, "claude9"))
 	if got, err := topDir(); err != nil || got != want {
-		t.Errorf("from a schematic's directory, viber9's is %s, %v, not %s", got, err, want)
+		t.Errorf("from a schematic's directory, hypercube's is %s, %v, not %s", got, err, want)
 	}
 	t.Chdir(t.TempDir())
 	if got, err := topDir(); err == nil {
-		t.Errorf("from a directory apart, viber9's is %s", got)
+		t.Errorf("from a directory apart, hypercube's is %s", got)
 	}
 }
 

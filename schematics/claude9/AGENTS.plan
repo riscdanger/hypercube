@@ -9,13 +9,13 @@
 #   go run . print -l claude9   its lines, under the file each is from
 #
 # h9 resolves relative paths from the directory it runs in: the project,
-# which is the directory viber9 is run in.
+# which is the directory hypercube is run in.
 # A word that starts with # starts a comment, so '#L:up' is quoted.
 
 # The Linux root, #L: Alpine, then the layer build.plan installs Claude Code
 # in, both read-only, then a layer in memory that takes every write to the
-# root and ends with the machine. The two are in viber9's own .vm/, for
-# every project, and viber9 names them there. Over them it mounts the
+# root and ends with the machine. The two are in hypercube's own .vm/, for
+# every project, and hypercube names them there. Over them it mounts the
 # project's layer, when the project has a build.plan to make one.
 dir ./.vm/alpine:#L:ro
 dir ./.vm/claude9/layer:#L:ro
@@ -32,14 +32,14 @@ bind /mnt/home:#L/root:c
 cwd . rw
 
 # Read-only in it: what the machine keeps there, its home and the project's
-# layer. viber9 adds a rule for what else would change a machine, the
+# layer. hypercube adds a rule for what else would change a machine, the
 # project's AGENTS.plan and build.plan, and for what git on the host runs
 # or obeys, .git/hooks and .git/config: read-only where there is one, and
 # not to be made where there is none. A line here can't say it: h9 refuses
 # a rule that allows a path that isn't there.
 allow read ./.vm
 
-# Hidden from it, whether or not it exists. viber9 hides more: what .vm/
+# Hidden from it, whether or not it exists. hypercube hides more: what .vm/
 # holds of every other schematic.
 deny read ./.env
 
@@ -63,7 +63,7 @@ netallow udp!::1!65535
 memory 4G
 
 # The environment: only these lines and the project's, since h9 imports
-# nothing from the host. viber9 adds the terminal's TERM and the variables
+# nothing from the host. hypercube adds the terminal's TERM and the variables
 # the credentials file names.
 env TERM=xterm-256color
 env LANG=C.UTF-8

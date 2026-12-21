@@ -1,11 +1,11 @@
-# viber9
+# hypercube
 
 A sample repository: coding harnesses running inside [h9](https://github.com/progrium/hyper9) machines, one machine to a harness, on the project it is run in.
 Claude Code is the first.
 A schematic, a directory of `schematics/`, is a harness's machine as h9 plans.
 Its `AGENTS.plan` is the machine the harness runs in: its Linux root, the files it reaches, its network, and what it runs.
 Its `build.plan` is the machine that installs the harness in that root.
-A project is the directory viber9 is run in, the one a machine works on.
+A project is the directory hypercube is run in, the one a machine works on.
 Its own `AGENTS.plan`, when it has one, is lines on top of the schematic's, and its `build.plan` builds a layer of its own over the harness's.
 This repository is a project too: its `AGENTS.plan` and `build.plan` give a harness's machine Go.
 The Go program beside them builds the roots, puts the plans together, and starts h9 on them.
@@ -14,7 +14,7 @@ The Go program beside them builds the roots, puts the plans together, and starts
 
 - `go run . build claude9` builds the machine's Linux root.
   First Alpine's minirootfs, checked against a pinned hash, and the schematic's layer, which its `build.plan` installs the harness in, inside h9: for claude9 that is Claude Code, from its apk repository.
-  Both are in viber9's `.vm/`, for every project.
+  Both are in hypercube's `.vm/`, for every project.
   Then the project's layer, which the project's `build.plan` makes, in the project's `.vm/`: for this repository that is Go.
   A project's layer is built again when its `build.plan` has changed or the harness's layer has been built again.
   `-f` builds the layers again, which is how the harness is upgraded, and what to do after a change to a script a `build.plan` runs.
@@ -23,9 +23,9 @@ The Go program beside them builds the roots, puts the plans together, and starts
 - `go run . print claude9` prints the machine's plan with every default spelled out, and what h9 builds from it.
   `-l` prints its lines as h9 gets them, each run of them under the file it is from.
   `-b` prints the schematic's `build.plan` instead, and `-p` the plan that builds the project's layer.
-- In another directory, the program `go build -o .vm/viber9 .` makes is the same commands for that directory: `viber9 run claude9`.
+- In another directory, the program `go build -o .vm/hypercube .` makes is the same commands for that directory: `hypercube run claude9`.
   Under a schematic's name, as a link to it named `claude9` is, it is `run` for that schematic: `claude9`, `claude9 sh`.
-  It finds viber9's directory by `$VIBER9`, else by its own file, links followed.
+  It finds hypercube's directory by `$HYPERCUBE`, else by its own file, links followed.
 - `go test ./...` runs the unit tests and the plan tests.
   The plan tests start real machines, so they skip without h9 or without a Linux root: `$H9_LINUX`, an unpacked root with a shell, else the built `.vm/alpine`.
 - `gofmt -l *.go plans` checks the formatting.
@@ -38,16 +38,16 @@ The Go program beside them builds the roots, puts the plans together, and starts
   - `AGENTS.plan`: the machine. Its comments say what each line is for.
   - `build.plan`, `build.sh`: the machine that builds its layer, and what runs in it.
   - `credentials`: the names of the host's variables the machine gets.
-- `AGENTS.plan`, `build.plan`, `build.sh`: viber9 as a project.
+- `AGENTS.plan`, `build.plan`, `build.sh`: hypercube as a project.
   The lines it adds to a harness's machine, the lines it adds to the machine that builds its layer, and what runs in that one: Go's installation.
 - `plans/`: package plans, which builds h9 plans: `plans.New().Dir(...).NetAllow(...).Run(...).ToPlan()`.
   `Parse` reads a plan's text, `Layer` puts one plan's lines on another's, and each line keeps the file it is from.
 - `main.go`: the commands, how a machine's plan is put together, and how h9 is started on it.
 - `build.go`, `untar.go`: the Linux roots, built in `.vm/`.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
-- `.vm/` (ignored by git), in viber9's directory: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well.
+- `.vm/` (ignored by git), in hypercube's directory: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well.
 - `.vm/` in a project, this one too, under each schematic's name: `home`, the machine's `/root`; `project`, the project's layer; and `project.built`, what that layer was built from.
-  A `.vm/` viber9 makes ignores itself in git.
+  A `.vm/` hypercube makes ignores itself in git.
 
 ## Inside the machine
 
@@ -72,14 +72,14 @@ If you are the agent a schematic's `AGENTS.plan` runs, this is where you are.
 - The plan is the permission system. To give a harness's machine more in every project, edit the schematic's `AGENTS.plan`; to give it more in one project, edit that project's. Add a case to `plan_test.go` for what the line allows or refuses.
 - A project's `AGENTS.plan` is as trusted as the schematic's: it can add any line, a mount of the host among them. Before a machine runs in a directory you didn't write, read `print -l`.
 - A harness gets a machine of its own: a directory of `schematics/` with its `AGENTS.plan`, `build.plan`, and `credentials`, and its layer in `.vm/` under the same name.
-  viber9 hides from each machine what `.vm/` holds of the others, and the plan tests run on every schematic.
+  hypercube hides from each machine what `.vm/` holds of the others, and the plan tests run on every schematic.
 - Put plans together with package plans, never by joining text: h9 runs the lines that mount a tree first and refuses one after a `bind`, and takes the last of the lines a plan has one of.
 - A schematic's plan holds rules only for paths every project has: h9 refuses a rule that allows a path that isn't there.
-  For the rest viber9 adds a line when it starts a machine (`guarded` in `main.go`): read-only where the path is, and a `deny read` where it isn't, which also keeps the machine from making it.
+  For the rest hypercube adds a line when it starts a machine (`guarded` in `main.go`): read-only where the path is, and a `deny read` where it isn't, which also keeps the machine from making it.
 - Check what h9 does with a test in `plan_test.go`, not by hand: h9 has no release and changes often, and a test can be run again on the next h9.
-- No secret goes in a plan file. viber9 passes the variables a schematic's `credentials` names, for claude9 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
+- No secret goes in a plan file. hypercube passes the variables a schematic's `credentials` names, for claude9 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
   Without one, use `/login` in the machine; the login is kept in the project's `.vm/claude9/home`, so it is that project's alone. `claude setup-token` makes a token for `CLAUDE_CODE_OAUTH_TOKEN`, which every project's machine gets.
-- h9 resolves a plan's relative paths from its working directory, and runs in the project. A schematic's `AGENTS.plan` names the two roots every project shares as they are in viber9's directory, and viber9 names them there. A schematic's `build.plan` runs in viber9's directory.
+- h9 resolves a plan's relative paths from its working directory, and runs in the project. A schematic's `AGENTS.plan` names the two roots every project shares as they are in hypercube's directory, and hypercube names them there. A schematic's `build.plan` runs in hypercube's directory.
 - In a plan, a word that starts with `#` starts a comment: quote it, as in `tmp '#L:up'`. `plans.Quote` does.
 - A directory mounted in the Linux root, on `#L`, under a layer that takes the root's writes loses its own to that layer.
   Mount a home beside the root and `bind` it in, as claude9's plan does.

@@ -1,4 +1,4 @@
-# AGENTS.plan: what viber9, as a project, adds to the machine of a harness
+# AGENTS.plan: what hypercube, as a project, adds to the machine of a harness
 # that works on it. These lines go on top of the harness's own plan,
 # schematics/<harness>/AGENTS.plan, and a line a plan has one of, such as
 # memory or run, would replace the harness's.
@@ -10,7 +10,7 @@
 # Paths are from this directory, the project.
 
 # Read-only: what would change a machine, the schematics, and what
-# build.plan runs. viber9 keeps this file and build.plan read-only itself,
+# build.plan runs. hypercube keeps this file and build.plan read-only itself,
 # in any project.
 allow read ./schematics
 allow read ./build.sh
