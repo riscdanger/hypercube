@@ -23,12 +23,19 @@ import (
 // directory, whatever the archive's modes: h9 reads the tree as the user
 // it runs as, and that user is the one to remove it. Owners and times
 // aren't kept: in a machine every file is root's.
+//
+// A mode is set with Chmod, never left to the call that makes the file.
+// What that call asks for it gets less the umask, and in an h9 machine
+// less what the directory it is made in lacks.
 func untar(r io.Reader, dir string) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return err
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(dir)
@@ -59,13 +66,12 @@ func untarEntry(root *os.Root, h *tar.Header, r io.Reader) error {
 	if !filepath.IsLocal(name) {
 		return errors.New("a name outside the archive's top")
 	}
-	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+	if err := mkdirAll(root, path.Dir(name)); err != nil {
 		return err
 	}
 	perm := h.FileInfo().Mode().Perm()
 	switch h.Typeflag {
 	case tar.TypeDir:
-		// Mkdir's mode is less the umask, so Chmod sets it.
 		if err := root.Mkdir(name, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
@@ -89,4 +95,23 @@ func untarEntry(root *os.Root, h *tar.Header, r io.Reader) error {
 		return root.Link(path.Clean(h.Linkname), name)
 	}
 	return nil
+}
+
+// mkdirAll makes the directories of name that root lacks, each with mode
+// 0755: the ones an archive has files in and no entry for, or has an entry
+// for further on, which sets its mode then.
+func mkdirAll(root *os.Root, name string) error {
+	if name == "." {
+		return nil
+	}
+	if err := mkdirAll(root, path.Dir(name)); err != nil {
+		return err
+	}
+	switch err := root.Mkdir(name, 0o755); {
+	case errors.Is(err, fs.ErrExist):
+		return nil
+	case err != nil:
+		return err
+	}
+	return root.Chmod(name, 0o755)
 }
