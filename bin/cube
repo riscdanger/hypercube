@@ -1,0 +1,15 @@
+#!/bin/bash
+#
+# hypercube, built when its sources have changed, on the working directory:
+# this repository, or any other by this script's path.
+#
+# $ cube build claude9
+# $ cube run claude9 sh
+#
+# The program is in .vm/, which a machine can't write. Unlike bin/run, its
+# exit status is the machine's own: go run makes every failure 1.
+
+top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+mkdir -p "$top/.vm"
+go build -C "$top" -o .vm/hypercube ./cmd/hypercube || exit 1
+exec "$top/.vm/hypercube" "$@"

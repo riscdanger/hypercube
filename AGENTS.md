@@ -2,9 +2,9 @@
 
 A sample repository: coding harnesses running inside [h9](https://github.com/progrium/hyper9) machines, one machine to a harness, on the project it is run in.
 Claude Code is the first.
-A schematic, a directory of `schematics/`, is a harness's machine as h9 plans.
-Its `AGENTS.plan` is the machine the harness runs in: its Linux root, the files it reaches, its network, and what it runs.
-Its `build.plan` is the machine that installs the harness in that root.
+A schematic, a directory of `schematics/`, is a harness's machine: its `cube.star` says what the harness needs, and hypercube makes two h9 plans from it.
+One is the machine the harness runs in: its Linux root, the files it reaches, its network, and what it runs.
+The other is the machine that installs the harness in that root.
 A project is the directory hypercube is run in, the one a machine works on.
 Its own `AGENTS.plan`, when it has one, is lines on top of the schematic's, and its `build.plan` builds a layer of its own over the harness's.
 This repository is a project too: its `AGENTS.plan` and `build.plan` give a harness's machine Go.
@@ -12,17 +12,19 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
 
 ## Commands
 
-- `bin/run hypercube build claude9` builds the machine's Linux root.
-  First Alpine's minirootfs, checked against a pinned hash, and the schematic's layer, which its `build.plan` installs the harness in, inside h9: for claude9 that is Claude Code, from its apk repository.
+- `bin/cube build claude9` builds the machine's Linux root.
+  First Alpine's minirootfs, checked against a pinned hash, and the schematic's layer, which its `build` steps install the harness in, inside h9: for claude9 that is Claude Code, from its apk repository.
   Both are in hypercube's `.vm/`, for every project.
   Then the project's layer, which the project's `build.plan` makes, in the project's `.vm/`: for this repository that is Go and the modules `go.mod` names.
   A project's layer is built again when its `build.plan` has changed or the harness's layer has been built again.
   `-f` builds the layers again, which is how the harness is upgraded, and what to do after a change to a script a `build.plan` runs.
-- `bin/run hypercube run claude9` starts the schematic's machine on the working directory: h9 on `schematics/claude9/AGENTS.plan` with the project's lines, which runs `claude`.
-  Arguments after the schematic replace the plan's `run` line: `bin/run hypercube run claude9 claude -p 'say hi'`, `bin/run hypercube run claude9 sh`.
-- `bin/run hypercube print claude9` prints the machine's plan with every default spelled out, and what h9 builds from it.
+- `bin/cube run claude9` starts the schematic's machine on the working directory: h9 on the plan `schematics/claude9/cube.star` makes, with the project's lines, which runs `claude`.
+  Arguments after the schematic replace the plan's `run` line: `bin/cube run claude9 claude -p 'say hi'`, `bin/cube run claude9 sh`.
+- `bin/cube print claude9` prints the machine's plan with every default spelled out, and what h9 builds from it.
   `-l` prints its lines as h9 gets them, each run of them under the file it is from.
-  `-b` prints the schematic's `build.plan` instead, and `-p` the plan that builds the project's layer.
+  `-b` prints the plan that builds the schematic's layer instead, and `-p` the plan that builds the project's layer.
+- `bin/cube` is hypercube, built when its sources have changed.
+  It works from any directory, builds the program as `.vm/hypercube`, and exits with the machine's own status.
 - `bin/build hypercube` builds the program as `dist/hypercube`.
 - In another directory, the program is the same commands for that directory: `hypercube run claude9`.
   Build the one you link to with `bin/build hypercube .vm/hypercube`: a machine working on this repository can write `dist/`, and can't write `.vm/`.
@@ -34,12 +36,34 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
 - `bin/fmt` runs `go mod tidy` and `goimports` on named paths, since `.vm/` holds the sources of Go and of modules once this project's layer is built.
 - h9 is `$H9`, else `h9` on `$PATH`.
 
+## Cubes
+
+A `cube.star` is [Starlark](https://github.com/google/starlark-go/blob/master/doc/spec.md), a small Python: variables, functions, loops and comprehensions, and no files, network, clock or environment.
+It calls `cube` once, with arguments by name:
+
+- `run`: the program and its arguments, the one argument it can't leave out.
+- `net`: the hosts the machine reaches, `"example.com"` for its HTTPS port or an h9 pattern, `"tcp!example.com!22"`. With none, it has no network.
+- `env`: a dict of variables.
+- `memory`: `"4G"` unless it says otherwise.
+- `credentials`: the names of the host's variables the machine gets, when they are set.
+- `plan`: lines of h9's plan language, for what the rest can't say. They go last, so they replace.
+- `build`: the steps that install the harness, in order. Each is a shell of its own, and the first to fail ends the build.
+  - `fetch(url, to, sha256)`: a file, checked against its hash.
+  - `apk(*packages, repositories=[])`: Alpine's packages, or another repository's.
+  - `sh(command)`: one line of shell, in the schematic's directory, which is read-only there. A longer script is a file beside `cube.star`: `sh("sh ./install.sh")`.
+- `build_net`: hosts the build reaches beyond Alpine's and those `fetch` and `apk` name, which are allowed by themselves.
+
+`arch` is the machine's architecture as Alpine names it, `aarch64` or `x86_64`, for a hash or a URL that depends on it.
+hypercube adds the rest, the same for every schematic: the root and its layers, `/root`, the project, and the rules for `.vm/` and `.env`.
+`bin/cube print -l` shows every line and what it is from.
+
+A schematic can be h9's plans themselves instead: `AGENTS.plan`, `build.plan`, and `credentials`, the variables' names. It is one or the other.
+
 ## Layout
 
-- `schematics/claude9/`: Claude Code's machine.
-  - `AGENTS.plan`: the machine. Its comments say what each line is for.
-  - `build.plan`, `build.sh`: the machine that builds its layer, and what runs in it.
-  - `credentials`: the names of the host's variables the machine gets.
+- `schematics/claude9/cube.star`: Claude Code's machine, and its installation.
+- `cube.go`: what a `cube.star` can say, and the plans made from it.
+- `testdata/claude9/`: claude9's plans as they were by hand, for the test that reads and writes plans.
 - `AGENTS.plan`, `build.plan`, `build.sh`: hypercube as a project.
   The lines it adds to a harness's machine, the lines it adds to the machine that builds its layer, and what runs in that one: the installation of Go and the modules.
 - `plans/`: package plans, which builds h9 plans: `plans.New().Dir(...).NetAllow(...).Run(...).ToPlan()`.
@@ -56,7 +80,7 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
 
 ## Inside the machine
 
-If you are the agent a schematic's `AGENTS.plan` runs, this is where you are.
+If you are the agent a schematic runs, this is where you are.
 
 - The project is `/mnt/term/cwd`, your working directory, and your writes to it land on the host.
 - Read-only there: `.vm/`, the project's `AGENTS.plan` and `build.plan`, `.git/hooks`, and `.git/config`. In this repository also `schematics/` and `build.sh`.
@@ -74,24 +98,24 @@ If you are the agent a schematic's `AGENTS.plan` runs, this is where you are.
 
 ## Rules
 
-- The plan is the permission system. To give a harness's machine more in every project, edit the schematic's `AGENTS.plan`; to give it more in one project, edit that project's. Add a case to `plan_test.go` for what the line allows or refuses.
+- The plan is the permission system. To give a harness's machine more in every project, edit the schematic's `cube.star`; to give it more in one project, edit that project's. Add a case to `plan_test.go` for what the line allows or refuses.
 - A project's `AGENTS.plan` is as trusted as the schematic's: it can add any line, a mount of the host among them. Before a machine runs in a directory you didn't write, read `print -l`.
-- A harness gets a machine of its own: a directory of `schematics/` with its `AGENTS.plan`, `build.plan`, and `credentials`, and its layer in `.vm/` under the same name.
+- A harness gets a machine of its own: a directory of `schematics/` with its `cube.star`, and its layer in `.vm/` under the same name.
   hypercube hides from each machine what `.vm/` holds of the others, and the plan tests run on every schematic.
 - Put plans together with package plans, never by joining text: h9 runs the lines that mount a tree first and refuses one after a `bind`, and takes the last of the lines a plan has one of.
-- A schematic's plan holds rules only for paths every project has: h9 refuses a rule that allows a path that isn't there.
+- A schematic's `plan` holds rules only for paths every project has: h9 refuses a rule that allows a path that isn't there.
   For the rest hypercube adds a line when it starts a machine (`guarded` in `machine.go`): read-only where the path is, and a `deny read` where it isn't, which also keeps the machine from making it.
 - Check what h9 does with a test in `plan_test.go`, not by hand: h9 has no release and changes often, and a test can be run again on the next h9.
-- No secret goes in a plan file. hypercube passes the variables a schematic's `credentials` names, for claude9 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
+- No secret goes in a plan file or a `cube.star`. hypercube passes the variables a schematic's `credentials` name, for claude9 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
   Without one, use `/login` in the machine; the login is kept in the project's `.vm/claude9/home`, so it is that project's alone. `claude setup-token` makes a token for `CLAUDE_CODE_OAUTH_TOKEN`, which every project's machine gets.
-- h9 resolves a plan's relative paths from its working directory, and runs in the project. A schematic's `AGENTS.plan` names the two roots every project shares as they are in hypercube's directory, and hypercube names them there. A schematic's `build.plan` runs in hypercube's directory.
+- h9 resolves a plan's relative paths from its working directory, and runs in the project. The schematic's plan names the two roots every project shares as they are in hypercube's directory, and hypercube names them there. The plan that builds its layer runs in hypercube's directory.
 - In a plan, a word that starts with `#` starts a comment: quote it, as in `tmp '#L:up'`. `plans.Quote` does.
 - A directory mounted in the Linux root, on `#L`, under a layer that takes the root's writes loses its own to that layer.
-  Mount a home beside the root and `bind` it in, as claude9's plan does.
-- Under `netallow` lines, a name lookup that asks for the machine's own address families fails unless the plan allows `udp!127.0.0.1!65535` and `udp!::1!65535`: musl connects a UDP socket there to find them, and h9 refuses it.
+  Mount a home beside the root and `bind` it in, as `newCube` does.
+- Under `netallow` lines, a name lookup that asks for the machine's own address families fails unless the plan allows `udp!127.0.0.1!65535` and `udp!::1!65535`, which `net` does: musl connects a UDP socket there to find them, and h9 refuses it.
   Claude Code's lookups ask so, and it reports the failure as `ESERVFAIL`. BusyBox's and git's don't.
 - A test that needs a server serves through the HTTP client, as `served` in `build_test.go` does, so that it runs in a machine, which can't listen.
 - A mode is set with `chmod`, never left to the call that makes the file: in a machine that call gets no more than the directory it makes the file in has (`TestPlanModes`).
-- Read h9's `MANUAL.md` and `spec/sandbox.md` before changing a plan line or a flag, and check the result with `bin/run hypercube print`.
-- Few dependencies: cobra for the commands, and the standard library for the rest. After a change to `go.mod`, `bin/run hypercube build -f claude9` puts the new modules in this project's layer.
+- Read h9's `MANUAL.md` and `spec/sandbox.md` before changing a plan line or a flag, and check the result with `bin/cube print`.
+- Few dependencies: cobra for the commands, Starlark for `cube.star`, and the standard library for the rest. After a change to `go.mod`, `bin/cube build -f claude9` puts the new modules in this project's layer.
 - h9's sandbox has had no security audit. This is a sample, not a place for code you don't trust.

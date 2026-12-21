@@ -52,8 +52,8 @@ func buildCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "build <schematic>",
 		Short: "Build the machine's Linux root",
-		Long: `Builds the machine's Linux root: Alpine, the layer the schematic's build.plan
-installs the harness in, and the layer this directory's build.plan makes,
+		Long: `Builds the machine's Linux root: Alpine, the layer the schematic's build
+steps install the harness in, and the layer this directory's build.plan makes,
 when it has one.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {

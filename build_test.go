@@ -118,9 +118,10 @@ func TestFetchStatus(t *testing.T) {
 func TestBuildLayer(t *testing.T) {
 	// An h9 that makes a file in the layer, and fails when told to.
 	dir := top(t, "x9", "", "")
+	writeFile(t, filepath.Join(dir, schematicsDir, "x9", buildPlanFile), "run build-x9\n", 0o644)
 	h9 := filepath.Join(dir, "h9")
 	writeFile(t, h9, `#!/bin/sh
-[ "$1 $2" = "--plan schematics/x9/build.plan" ] || { echo "arguments: $*" >&2; exit 2; }
+[ "$1 $2" = "--plan /dev/fd/3" ] && grep -q "^run build-x9$" <&3 || { echo "arguments: $*" >&2; exit 2; }
 [ -z "$(ls .vm/x9/layer)" ] || { echo "the layer isn't empty" >&2; exit 2; }
 echo built >> .vm/x9/layer/file
 echo run >> runs
@@ -143,6 +144,11 @@ echo run >> runs
 		}
 	}
 
+	layerFile := func() string {
+		data, _ := os.ReadFile(filepath.Join(m.shared("x9", layerDir), "file"))
+		return string(data)
+	}
+
 	writeFile(t, filepath.Join(dir, "fail"), "", 0o644)
 	build(false, 1, true) // a failed build
 	os.Remove(filepath.Join(dir, "fail"))
@@ -151,6 +157,11 @@ echo run >> runs
 	build(true, 3, false)  // again, under force
 	if data, err := os.ReadFile(filepath.Join(m.shared("x9", layerDir), "file")); err != nil || string(data) != "built\n" {
 		t.Errorf("the layer's file holds %q, %v", data, err)
+	}
+	// A build.plan with an error leaves the layer that is there.
+	writeFile(t, filepath.Join(dir, schematicsDir, "x9", buildPlanFile), "run 'build-x9\n", 0o644)
+	if err := m.buildLayer(context.Background(), true); err == nil || layerFile() != "built\n" {
+		t.Errorf("a build.plan with an error: %v, and the layer's file holds %q", err, layerFile())
 	}
 	if entries, err := os.ReadDir(m.dir); err != nil || len(entries) != 0 {
 		t.Errorf("after the schematic's build, the project holds %v, %v", entries, err)

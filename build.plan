@@ -7,9 +7,9 @@
 # /mnt/term/cwd; and Alpine's packages for a network. These lines are added
 # to it.
 #
-#   bin/run hypercube build claude9      runs it, when this file or the harness's
-#                                        layer has changed; -f whenever
-#   bin/run hypercube print -p claude9   the whole plan, and what h9 builds from it
+#   bin/cube build claude9      runs it, when this file or the harness's
+#                               layer has changed; -f whenever
+#   bin/cube print -p claude9   the whole plan, and what h9 builds from it
 
 # Go's own archives, and its module proxy.
 netallow tcp!dl.google.com!443

@@ -105,7 +105,7 @@ func fetch(ctx context.Context, url, sum string) ([]byte, error) {
 	return data, nil
 }
 
-// buildLayer builds the schematic's layer: its build.plan, run on an empty
+// buildLayer builds the schematic's layer: its buildPlan, run on an empty
 // layerDir, which that plan mounts over the base to take every write. With
 // a layer built, it builds again only under force.
 //
@@ -118,10 +118,15 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 		fmt.Fprintf(m.stderr, "hypercube: %s is built: build -f builds its layer again\n", m.name)
 		return nil
 	}
+	// Before the layer is emptied: a schematic with an error leaves it.
+	cmd, err := m.buildCommand(ctx)
+	if err != nil {
+		return err
+	}
 	if err := empty(stamp, layer); err != nil {
 		return err
 	}
-	if err := m.buildCommand(ctx).Run(); err != nil {
+	if err := finish(cmd); err != nil {
 		return err
 	}
 	// To the nanosecond: a project's layer is built on this one, and no
@@ -141,12 +146,15 @@ func empty(stamp, layer string) error {
 	return os.MkdirAll(layer, 0o755)
 }
 
-// buildCommand returns h9 on the schematic's build.plan, running prog in
+// buildCommand returns h9 on the schematic's buildPlan, running prog in
 // place of the plan's run line when there is one. It runs in hypercube's
 // directory, which the plan's paths are from.
-func (m *machine) buildCommand(ctx context.Context, prog ...string) *exec.Cmd {
-	args := []string{"--plan", filepath.Join(schematicsDir, m.name, buildPlanFile)}
-	return m.h9Command(ctx, m.top, append(args, program(prog)...)...)
+func (m *machine) buildCommand(ctx context.Context, prog ...string) (*exec.Cmd, error) {
+	p, err := m.buildPlan()
+	if err != nil {
+		return nil, err
+	}
+	return m.planned(ctx, m.top, p, program(prog)...)
 }
 
 // alpinePackages is where a machine that builds a layer gets Alpine's
@@ -242,5 +250,5 @@ func (m *machine) projectCommand(ctx context.Context, prog ...string) (*exec.Cmd
 	if err != nil {
 		return nil, err
 	}
-	return m.planned(ctx, p, program(prog)...)
+	return m.planned(ctx, m.dir, p, program(prog)...)
 }

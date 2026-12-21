@@ -2,9 +2,10 @@
 // machine to a harness, on the project it is run in.
 //
 // A schematic, a directory of schematics/, is a harness's machine as h9
-// plans: AGENTS.plan is the machine the harness runs in, its Linux root,
-// the files it reaches, its network, and what it runs, and build.plan is
-// the machine that installs the harness in a layer of that root.
+// plans: the one the harness runs in, its Linux root, the files it reaches,
+// its network, and what it runs, and the one that installs the harness in a
+// layer of that root. It is a cube.star, which this package makes the two
+// plans from (cube.go), or the plans themselves, AGENTS.plan and build.plan.
 //
 // A project is the directory the program is run in, the one a machine
 // works on. Its own AGENTS.plan, when it has one, is lines on top of the
@@ -101,7 +102,7 @@ func isDir(name string) bool {
 }
 
 // schematics returns the names of the schematics in top: each directory of
-// schematics/ with an AGENTS.plan.
+// schematics/ with a cube.star or an AGENTS.plan.
 func schematics(top string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(top, schematicsDir))
 	if err != nil {
@@ -109,8 +110,11 @@ func schematics(top string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		if _, err := os.Stat(filepath.Join(top, schematicsDir, e.Name(), planFile)); err == nil {
-			names = append(names, e.Name())
+		for _, file := range []string{cubeFile, planFile} {
+			if _, err := os.Stat(filepath.Join(top, schematicsDir, e.Name(), file)); err == nil {
+				names = append(names, e.Name())
+				break
+			}
 		}
 	}
 	return names, nil
@@ -148,6 +152,8 @@ type machine struct {
 	env            func(string) string // the host's environment
 	stdin          io.Reader
 	stdout, stderr io.Writer
+
+	evaluated *cube // the schematic's cubeFile, once cube has run it
 }
 
 // file returns the path of one of the schematic's files.
@@ -180,12 +186,12 @@ func (m *machine) h9Command(ctx context.Context, dir string, args ...string) *ex
 	return cmd
 }
 
-// planned returns h9 on plan, with args after it, running in the project.
+// planned returns h9 on plan, with args after it, running in dir.
 //
 // h9 reads the plan from a pipe: it is no file, and it may hold a
 // credential, which would show in ps as a flag. The pipe is the command's
 // only ExtraFile, for the caller to close.
-func (m *machine) planned(ctx context.Context, plan plans.Builder, args ...string) (*exec.Cmd, error) {
+func (m *machine) planned(ctx context.Context, dir string, plan plans.Builder, args ...string) (*exec.Cmd, error) {
 	text, err := plan.ToPlan()
 	if err != nil {
 		return nil, err
@@ -198,7 +204,7 @@ func (m *machine) planned(ctx context.Context, plan plans.Builder, args ...strin
 		defer w.Close()
 		io.WriteString(w, text)
 	}()
-	cmd := m.h9Command(ctx, m.dir, append([]string{"--plan", "/dev/fd/3"}, args...)...)
+	cmd := m.h9Command(ctx, dir, append([]string{"--plan", "/dev/fd/3"}, args...)...)
 	cmd.ExtraFiles = []*os.File{r}
 	return cmd, nil
 }
@@ -234,12 +240,39 @@ func readPlan(file, name string) (plans.Builder, error) {
 // terminal's. h9 imports nothing of the host's environment by itself.
 var passed = []string{"TERM", "COLORTERM"}
 
+// harnessPlan returns the schematic's own plan of its machine: what its
+// cubeFile makes, else its AGENTS.plan.
+func (m *machine) harnessPlan() (plans.Builder, error) {
+	c, err := m.cube()
+	if err != nil {
+		return plans.Builder{}, err
+	}
+	if c != nil {
+		return c.machine, nil
+	}
+	return readPlan(m.file(planFile), path.Join(schematicsDir, m.name, planFile))
+}
+
+// buildPlan returns the plan of the machine that builds the schematic's
+// layer: what its cubeFile makes, else its build.plan. Its paths are from
+// hypercube's directory.
+func (m *machine) buildPlan() (plans.Builder, error) {
+	c, err := m.cube()
+	if err != nil {
+		return plans.Builder{}, err
+	}
+	if c != nil {
+		return c.build, nil
+	}
+	return readPlan(m.file(buildPlanFile), path.Join(schematicsDir, m.name, buildPlanFile))
+}
+
 // plan returns the machine's plan, a layer at a time: the schematic's
-// AGENTS.plan; the project's layer of the root, when its build.plan makes
+// own; the project's layer of the root, when its build.plan makes
 // one; the project's AGENTS.plan; and what no file can say, the guards,
 // the terminal's variables and, with secrets, the credentials.
 func (m *machine) plan(secrets bool) (plans.Builder, error) {
-	p, err := readPlan(m.file(planFile), path.Join(schematicsDir, m.name, planFile))
+	p, err := m.harnessPlan()
 	if err != nil {
 		return p, err
 	}
@@ -272,7 +305,11 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if err != nil {
 		return p, err
 	}
-	p = p.From(path.Join(schematicsDir, m.name, credentialsFile))
+	from := credentialsFile
+	if m.evaluated != nil {
+		from = cubeFile + ", credentials"
+	}
+	p = p.From(path.Join(schematicsDir, m.name, from))
 	for _, name := range names {
 		v := m.env(name)
 		if strings.ContainsAny(v, "\r\n") {
@@ -351,10 +388,16 @@ func (m *machine) hidden(p plans.Builder) (plans.Builder, error) {
 	return p, nil
 }
 
-// credentials returns the names in the schematic's credentials file: the
-// host's variables its machine gets, when they are set. Names are
-// separated by blanks or newlines, and a # starts a comment.
+// credentials returns the names of the host's variables the schematic's
+// machine gets, when they are set: its cubeFile's, else those in its
+// credentials file, separated by blanks or newlines, where a # starts a
+// comment.
 func (m *machine) credentials() ([]string, error) {
+	if c, err := m.cube(); err != nil {
+		return nil, err
+	} else if c != nil {
+		return c.credentials, nil
+	}
 	data, err := os.ReadFile(m.file(credentialsFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -434,7 +477,7 @@ func (m *machine) command(ctx context.Context, prog ...string) (*exec.Cmd, error
 	if err != nil {
 		return nil, err
 	}
-	return m.planned(ctx, p, program(prog)...)
+	return m.planned(ctx, m.dir, p, program(prog)...)
 }
 
 // run runs prog in the machine, or the plan's run line, to its end.
@@ -467,10 +510,7 @@ func (m *machine) print(ctx context.Context, show printed) error {
 	var err error
 	switch {
 	case show.harnessBuild:
-		if !show.layers {
-			return m.h9Command(ctx, m.top, "--plan", m.file(buildPlanFile), "--print").Run()
-		}
-		p, err = readPlan(m.file(buildPlanFile), path.Join(schematicsDir, m.name, buildPlanFile))
+		p, err = m.buildPlan()
 	case show.projectBuild:
 		p, err = m.projectPlan()
 	default:
@@ -487,6 +527,13 @@ func (m *machine) print(ctx context.Context, show printed) error {
 		_, err = io.WriteString(m.stdout, text)
 		return err
 	}
+	if show.harnessBuild {
+		cmd, err := m.planned(ctx, m.top, p, "--print")
+		if err != nil {
+			return err
+		}
+		return finish(cmd)
+	}
 	// h9 looks for what the plan mounts.
 	if err := m.prepare(); err != nil {
 		return err
@@ -499,7 +546,7 @@ func (m *machine) print(ctx context.Context, show printed) error {
 	if err != nil {
 		return err
 	}
-	cmd, err := m.planned(ctx, p, "--print")
+	cmd, err := m.planned(ctx, m.dir, p, "--print")
 	if err != nil {
 		return err
 	}
