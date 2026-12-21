@@ -1,6 +1,6 @@
 # claude9: the h9 machine Claude Code runs in, and how it is installed.
 #
-#   bin/cube build claude9      build its Linux root, in .vm/
+#   bin/cube build claude9      build its Linux root, in ~/.hypercube/vm/
 #   bin/cube run claude9        start it on the working directory
 #   bin/cube print -l claude9   every line of its plan, hypercube's too
 #
@@ -19,7 +19,7 @@ cube(
     env = {"DISABLE_AUTOUPDATER": "1"},
 
     # Without one, use /login in the machine; the login is kept in the
-    # project's .vm/claude9/home, for that project alone. `claude
+    # project's .hypercube/claude9/home, for that project alone. `claude
     # setup-token` makes a token for CLAUDE_CODE_OAUTH_TOKEN, which every
     # project's machine gets.
     credentials = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],

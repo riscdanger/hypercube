@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Tidies go.mod and formats code. The paths are named, since .vm/ holds
+# Tidies go.mod and formats code. The paths are named, since .hypercube/ holds
 # the sources of Go and of modules once this project's layer is built.
 
 set -x

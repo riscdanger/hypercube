@@ -2,16 +2,19 @@ package hypercube
 
 import (
 	"bytes"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // cubed returns the plans, as text, and the credentials of a cubeFile.
 func cubed(t *testing.T, src string) (machine, build string, credentials []string) {
 	t.Helper()
-	c, err := evalCube("x9", []byte(src))
+	c, err := evalCube("x9", []byte(src), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,13 +48,12 @@ cube(
 )
 `)
 	if want := `# hypercube
-dir './.vm/alpine:#L:ro'
-dir './.vm/x9/layer:#L:ro'
+dir '~/.hypercube/vm/alpine:#L:ro'
+dir '~/.hypercube/vm/x9/layer:#L:ro'
 tmp '#L:up'
-dir ./.vm/x9/home:/mnt/home:rw
+dir ./.hypercube/x9/home:/mnt/home:rw
 bind '/mnt/home:#L/root:c'
 cwd . rw
-allow read ./.vm
 deny read ./.env
 env TERM=xterm-256color
 env TMPDIR=/tmp
@@ -77,8 +79,8 @@ allow read ./docs
 	}
 	// The hosts of the steps are the build's network, each once.
 	if want := `# hypercube
-dir './.vm/alpine:#L:ro'
-dir './.vm/x9/layer:#L:up'
+dir '~/.hypercube/vm/alpine:#L:ro'
+dir '~/.hypercube/vm/x9/layer:#L:up'
 cwd ./schematics ro
 net outbound
 netallow tcp!dl-cdn.alpinelinux.org!443
@@ -136,7 +138,7 @@ func TestCubeErrors(t *testing.T) {
 		`open("/etc/passwd")`: "open",
 		`[0 for a in range(100000) for b in range(100000)]`: "too many steps",
 	} {
-		if _, err := evalCube("x9", []byte(src)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := evalCube("x9", []byte(src), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
 		}
 	}
@@ -170,7 +172,7 @@ func TestCubeBuild(t *testing.T) {
 		if out, err := build(`sh("X=1; echo one > /etc/steps"), sh("sh ./beside.sh two"), sh("echo \"${X:-unset}\" >> /etc/steps")`); err != nil {
 			t.Fatalf("the build: %v\n%s", err, out)
 		}
-		steps := filepath.Join(vmDir, m.name, layerDir, "etc", "steps")
+		steps := m.shared(m.name, layerDir, "etc", "steps")
 		if got := hostFile(t, m, steps); got != "one\nit's two\nunset\n" {
 			t.Errorf("the steps wrote %q", got)
 		}
@@ -192,9 +194,9 @@ cube(
     env = {"A": "1"},
     memory = "8G",
     plan = "allow read ./locked\n",
-    build = [sh("make"), fetch("https://dl.example.com/x", to = "/x", sha256 = "` + strings.Repeat("0", 64) + `")],
+    build = [sh("make"), fetch("https://dl.example.com/x", to = "/x", sha256 = "`+strings.Repeat("0", 64)+`")],
     build_net = ["dl.example.com", "tcp!git.example.com!22"],
-)`))
+)`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +227,7 @@ run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' b
 	}
 
 	// Every argument may be left out, and with no steps there is no layer.
-	c, err = evalProjectCube([]byte(`cube(run = ["sh"])`))
+	c, err = evalProjectCube([]byte(`cube(run = ["sh"])`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +241,7 @@ run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' b
 		`cube(["sh"])`:              "by name",
 		``:                          "no call of cube()",
 	} {
-		if _, err := evalProjectCube([]byte(src)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := evalProjectCube([]byte(src), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
 		}
 	}
@@ -255,6 +257,189 @@ func TestProjectCubeOrPlans(t *testing.T) {
 		m := &machine{top: dir, dir: project, name: "x9", env: func(string) string { return "" }}
 		if _, err := m.plan(false); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("a project with %s and %s: %v", projectCubeFile, name, err)
+		}
+	}
+}
+
+// Modules a file loads, whose layers go under what the file says: each
+// line from the file that says it, in the order of the layers.
+func TestModules(t *testing.T) {
+	modules := fstest.MapFS{
+		"tool.star": {Data: []byte(`
+load("base.star", "base")
+
+def tool(version):
+    return layer(
+        layers = [base()],
+        net = ["tool.example.com", "a.example.com"],
+        env = {"TOOL": version, "SHARED": "tool"},
+        memory = "6G",
+        plan = "allow read ./tool\n",
+        build = [sh("install tool " + version)],
+        build_net = ["dl.example.com"],
+    )
+`)},
+		"base.star": {Data: []byte(`
+def base():
+    return layer(build = [apk("base")], git_identity = True)
+`)},
+		"self.star":  {Data: []byte(`load("self.star", "x")`)},
+		"cred.star":  {Data: []byte(`def c(): return layer(credentials = ["A"])`)},
+		"cube.star":  {Data: []byte(`cube(run = ["sh"])`)},
+		"run.star":   {Data: []byte(`def r(): return layer(run = ["claude"])`)},
+		"wrong.star": {Data: []byte(`x = 1 // 0`)},
+	}
+	c, err := evalProjectCube([]byte(`
+load("tool.star", "tool")
+cube(
+    layers = [tool("1.0")],
+    net = ["a.example.com", "own.example.com"],
+    env = {"SHARED": "own"},
+    plan = "allow read ./own\n",
+    build = [sh("make")],
+)`), modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.layered || !c.gitIdentity {
+		t.Errorf("layered %v, git identity %v", c.layered, c.gitIdentity)
+	}
+	machine, err := c.machine.ToPlan()
+	if want := `# HYPERCUBE.star
+net outbound
+netallow udp!127.0.0.1!65535
+netallow udp!::1!65535
+
+# modules/tool.star
+netallow tcp!tool.example.com!443
+netallow tcp!a.example.com!443
+
+# HYPERCUBE.star
+netallow tcp!own.example.com!443
+
+# modules/tool.star
+memory 6G
+env TOOL=1.0
+
+# HYPERCUBE.star
+env SHARED=own
+
+# modules/tool.star, plan
+allow read ./tool
+
+# HYPERCUBE.star, plan
+allow read ./own
+`; err != nil || machine != want {
+		t.Errorf("the machine's lines are, %v:\n%s\nnot:\n%s", err, machine, want)
+	}
+	build, err := c.build.ToPlan()
+	if want := `# modules/tool.star
+netallow tcp!dl.example.com!443
+
+# HYPERCUBE.star
+run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build 'apk add --no-cache -- base' 'install tool 1.0' make
+`; err != nil || build != want {
+		t.Errorf("the build's lines are, %v:\n%s\nnot:\n%s", err, build, want)
+	}
+
+	// A schematic's run can be a layer's.
+	if _, err := evalCube("x9", []byte(`load("run.star", "r")`+"\ncube(layers = [r()])"), modules); err != nil {
+		t.Errorf("a schematic whose run is a layer's: %v", err)
+	}
+	for src, want := range map[string]string{
+		`load("../x.star", "x")`:                             "no module",
+		`load("sub/x.star", "x")`:                            "no module",
+		`load("missing.star", "x")`:                          "no module missing.star",
+		`load("self.star", "x")`:                             "loads itself",
+		`load("cred.star", "c")` + "\nc()":                   "credentials",
+		`load("cube.star", "x")`:                             "cube",
+		`load("wrong.star", "x")`:                            "modules/wrong.star",
+		`cube(layers = ["tool"])`:                            "not a layer",
+		`cube(layers = [layer(run = [])])`:                   "run needs a program",
+		`load("tool.star", "tool")` + "\nx = {tool('1'): 1}": "unhashable",
+	} {
+		if _, err := evalProjectCube([]byte(src), modules); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
+		}
+	}
+	if _, err := evalCube("x9", []byte(`cube(layers = [layer(env = {"A": "1"})])`), modules); err == nil || !strings.Contains(err.Error(), "no run") {
+		t.Errorf("a schematic with no run in it or its layers: %v", err)
+	}
+}
+
+// This repository's modules, in a project's file as this repository's own
+// is: git, and Go of a pinned version, in the layer.
+func TestRepoModules(t *testing.T) {
+	c, err := evalProjectCube([]byte(`
+load("git.star", "git")
+load("go.star", "go")
+cube(layers = [git(), go("1.27.5")])
+`), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, _ := c.machine.ToPlan()
+	build, _ := c.build.ToPlan()
+	for _, want := range []string{"\nenv GOPROXY=off\n", "\nenv GOTOOLCHAIN=local\n"} {
+		if !strings.Contains(machine, want) {
+			t.Errorf("the machine's lines have no %q:\n%s", want, machine)
+		}
+	}
+	for _, want := range []string{"'apk add --no-cache -- git'", "https://dl.google.com/go/go1.27.5.linux-", "'go version'", "go mod download'", "netallow tcp!proxy.golang.org!443"} {
+		if !strings.Contains(build, want) {
+			t.Errorf("the build's lines have no %q:\n%s", want, build)
+		}
+	}
+	if !c.gitIdentity {
+		t.Error("git() passes no identity")
+	}
+	c, err = evalProjectCube([]byte(`
+load("git.star", "git")
+cube(layers = [git(name = "Bot", email = "bot@example.com")])
+`), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine, _ := c.machine.ToPlan(); c.gitIdentity || !strings.Contains(machine, "\nenv GIT_COMMITTER_EMAIL=bot@example.com\n") {
+		t.Errorf("git(name, email): identity from the host %v, lines:\n%s", c.gitIdentity, machine)
+	}
+	if _, err := evalProjectCube([]byte(`load("go.star", "go")`+"\ncube(layers = [go('0.0.1')])"), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "pins no hashes") {
+		t.Errorf("Go of a version with no hashes: %v", err)
+	}
+}
+
+// readonly names paths of the project, cleaned, each once, from the file
+// that first names it, a module's layer's among them; and none outside the
+// project, or of what hypercube hides or keeps there.
+func TestReadonly(t *testing.T) {
+	modules := fstest.MapFS{
+		"docs.star": {Data: []byte(`def docs(): return layer(readonly = ["docs", "LICENSE"])`)},
+	}
+	c, err := evalProjectCube([]byte(`
+load("docs.star", "docs")
+cube(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []readonly{
+		{"docs", "modules/docs.star"},
+		{"LICENSE", "modules/docs.star"},
+		{"keys", projectCubeFile},
+		{"a b", projectCubeFile},
+	}
+	if !slices.Equal(c.readonly, want) {
+		t.Errorf("readonly is %q, not %q", c.readonly, want)
+	}
+	if c, err := evalCube("x9", []byte(`cube(run = ["sh"], readonly = ["vendor"])`), nil); err != nil || !slices.Equal(c.readonly, []readonly{{"vendor", cubeFile("x9")}}) {
+		t.Errorf("a schematic's readonly is %q, %v", c.readonly, err)
+	}
+	for _, p := range []any{"", ".", "./", "..", "../x", "a/../../x", "/etc", ".env", "./.env/x", ".hypercube", ".hypercube/x9/home", "a\nb", 1} {
+		src := fmt.Sprintf("cube(readonly = [%q])", p)
+		if n, ok := p.(int); ok {
+			src = fmt.Sprintf("cube(readonly = [%d])", n)
+		}
+		if c, err := evalProjectCube([]byte(src), nil); err == nil {
+			t.Errorf("readonly = [%q] is taken, as %q", p, c.readonly)
 		}
 	}
 }

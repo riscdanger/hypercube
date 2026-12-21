@@ -194,16 +194,23 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 }
 
 // projectWants returns what the stamp of the project's layer holds when
-// the layer is the one to run on: the file that builds it, by its hash,
-// and the build of the harness's layer it sits on. It is "" for a project
-// that builds none, which has no layer.
+// the layer is the one to run on: what builds it, by its hash, and the
+// build of the harness's layer it sits on. What builds a projectCubeFile's
+// layer is the lines it makes, its modules' among them; a build.plan's is
+// the file. It is "" for a project that builds none, which has no layer.
 func (m *machine) projectWants() (string, error) {
-	file, _, err := m.projectBuild()
+	file, own, err := m.projectBuild()
 	if err != nil || file == "" {
 		return "", err
 	}
-	plan, err := os.ReadFile(filepath.Join(m.dir, file))
-	if err != nil {
+	var plan []byte
+	if file == projectCubeFile {
+		text, err := own.ToPlan()
+		if err != nil {
+			return "", err
+		}
+		plan = []byte(text)
+	} else if plan, err = os.ReadFile(filepath.Join(m.dir, file)); err != nil {
 		return "", err
 	}
 	harness, err := os.ReadFile(m.shared(m.name, stampFile))

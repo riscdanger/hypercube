@@ -35,14 +35,20 @@ import (
 
 const (
 	schematicsDir   = "schematics"
+	modulesDir      = "modules"     // the Starlark a schematic or a project loads
 	planFile        = "AGENTS.plan" // a schematic's machine, and what a project adds to it
 	buildPlanFile   = "build.plan"  // the machine that builds a layer, and what a project adds to its own
 	credentialsFile = "credentials" // the host's variables a schematic's machine gets
 
-	// The Linux roots, in vmDir. In hypercube's directory: baseDir, for every
-	// machine, and under each schematic's name layerDir, its harness. In a
-	// project, under each schematic's name: what its machine keeps there.
-	vmDir        = ".vm"
+	// The Linux roots. Those every project shares are in the vm/ of the
+	// user's dataDir, ~/.hypercube: baseDir, for every machine, and under
+	// each schematic's name layerDir, its harness. A schematic's plan names
+	// them as sharedRoots does, and hypercube puts the real path in. In a
+	// project's dataDir, under each schematic's name: what its machine keeps
+	// there.
+	dataDir      = ".hypercube"
+	sharedDir    = "vm"
+	sharedRoots  = "~/" + dataDir + "/" + sharedDir + "/"
 	baseDir      = "alpine"
 	layerDir     = "layer"         // the harness, installed by the schematic's build.plan
 	stampFile    = "built"         // made when a build of layerDir ends well
@@ -125,9 +131,13 @@ func schematics(top string) ([]string, error) {
 
 // checkSchematic reports whether name is a schematic in top.
 func checkSchematic(top, name string) error {
-	// A schematic's roots are in the directory of vmDir by its name.
+	// A schematic's roots are in the directory of sharedDir by its name.
 	if name == baseDir {
-		return fmt.Errorf("no schematic can be named %q: %s/%s is the Linux root they share", name, vmDir, baseDir)
+		return fmt.Errorf("no schematic can be named %q: %s%s is the Linux root they share", name, sharedRoots, baseDir)
+	}
+	if name == sharedDir {
+		// A project in the home directory has the user's dataDir for its own.
+		return fmt.Errorf("no schematic can be named %q: ~/%s/%s holds the Linux roots", name, dataDir, sharedDir)
 	}
 	names, err := schematics(top)
 	if err != nil {
@@ -144,15 +154,19 @@ func checkSchematic(top, name string) error {
 // A machine is h9 on the plans of a schematic, for a project.
 type machine struct {
 	h9 string // the h9 binary
-	// top is hypercube's directory: it holds schematics/ and, in its vmDir,
-	// the roots every project's machines share.
+	// top is hypercube's directory: it holds schematics/ and modules/.
 	top string
+	// data is the user's dataDir, ~/.hypercube: in its sharedDir, the
+	// roots every project's machines share.
+	data string
 	// dir is the project, the directory the machine works on. h9 runs in
 	// it, since h9 resolves a plan's relative paths from its working
-	// directory, and what a machine keeps of the project is in its vmDir.
+	// directory, and what a machine keeps of the project is in its dataDir.
 	dir            string
 	name           string              // the schematic, one of top's schematics/
+	edit           bool                // whether the machine can change what it is made from: see guarded
 	env            func(string) string // the host's environment
+	gitConfig      func(string) string // a setting of the host's git: hostGitConfig when nil
 	stdin          io.Reader
 	stdout, stderr io.Writer
 
@@ -165,21 +179,21 @@ func (m *machine) file(name string) string {
 	return filepath.Join(m.top, schematicsDir, m.name, name)
 }
 
-// shared returns the path of an entry of top's vmDir: a root every
-// project's machines share, or what goes with one.
+// shared returns the path of an entry of the user's sharedDir: a root
+// every project's machines share, or what goes with one.
 func (m *machine) shared(elem ...string) string {
-	return filepath.Join(append([]string{m.top, vmDir}, elem...)...)
+	return filepath.Join(append([]string{m.data, sharedDir}, elem...)...)
 }
 
 // vm returns the path of one of the entries the schematic's machine keeps
-// for the project, in the project's vmDir.
+// for the project, in the project's dataDir.
 func (m *machine) vm(name string) string {
-	return filepath.Join(m.dir, vmDir, m.name, name)
+	return filepath.Join(m.dir, dataDir, m.name, name)
 }
 
 // kept returns vm's path as a plan names it: from the project.
 func (m *machine) kept(name string) string {
-	return "./" + path.Join(vmDir, m.name, name)
+	return "./" + path.Join(dataDir, m.name, name)
 }
 
 // h9Command returns h9 with args, running in dir.
@@ -258,17 +272,22 @@ func (m *machine) harnessPlan() (plans.Builder, error) {
 }
 
 // buildPlan returns the plan of the machine that builds the schematic's
-// layer: what its cubeFile makes, else its build.plan. Its paths are from
-// hypercube's directory.
+// layer: what its cubeFile makes, else its build.plan, with the shared
+// roots named where they are. Its other paths are from hypercube's
+// directory.
 func (m *machine) buildPlan() (plans.Builder, error) {
 	c, err := m.cube()
 	if err != nil {
 		return plans.Builder{}, err
 	}
 	if c != nil {
-		return c.build, nil
+		return m.rooted(c.build)
 	}
-	return readPlan(m.file(buildPlanFile), path.Join(schematicsDir, m.name, buildPlanFile))
+	p, err := readPlan(m.file(buildPlanFile), path.Join(schematicsDir, m.name, buildPlanFile))
+	if err != nil {
+		return p, err
+	}
+	return m.rooted(p)
 }
 
 // plan returns the machine's plan, a layer at a time: the schematic's
@@ -294,13 +313,19 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if err != nil {
 		return p, err
 	}
-	if p, err = m.hidden(m.guarded(p.Layer(own).From(added))); err != nil {
+	if p, err = m.guarded(p.Layer(own).From(added)); err != nil {
+		return p, err
+	}
+	if p, err = m.hidden(p); err != nil {
 		return p, err
 	}
 	for _, name := range passed {
 		if v := m.env(name); v != "" {
 			p = p.Env(name, v)
 		}
+	}
+	if p, err = m.withGitIdentity(p); err != nil {
+		return p, err
 	}
 	if !secrets {
 		return p, nil
@@ -343,16 +368,70 @@ func (m *machine) projectLines() (plans.Builder, error) {
 	return own, err
 }
 
+// gitIdentities are the host's git settings a machine gets for a cube's
+// git_identity, and the variables git in the machine reads them from.
+var gitIdentities = []struct {
+	key  string
+	vars []string
+}{
+	{"user.name", []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"}},
+	{"user.email", []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"}},
+}
+
+// withGitIdentity returns p with the host's git user, the project's as git
+// on the host has it, when the schematic or the project asks for it with
+// git_identity. They are no file's: a project's file would hold its
+// author's email. A variable the plan sets already is left as it is.
+func (m *machine) withGitIdentity(p plans.Builder) (plans.Builder, error) {
+	if !(m.evaluated != nil && m.evaluated.gitIdentity || m.projectEvaluated != nil && m.projectEvaluated.gitIdentity) {
+		return p, nil
+	}
+	set := map[string]bool{}
+	for _, l := range p.Lines() {
+		if l.Words[0] == "env" && len(l.Words) == 2 {
+			name, _, _ := strings.Cut(l.Words[1], "=")
+			set[name] = true
+		}
+	}
+	gitConfig := m.gitConfig
+	if gitConfig == nil {
+		gitConfig = m.hostGitConfig
+	}
+	p = p.From(added + ", git config")
+	for _, id := range gitIdentities {
+		v := gitConfig(id.key)
+		if strings.ContainsAny(v, "\r\n") {
+			return p, fmt.Errorf("git's %s holds a newline, which a plan's line can't", id.key)
+		}
+		for _, name := range id.vars {
+			if v != "" && !set[name] {
+				p = p.Env(name, v)
+			}
+		}
+	}
+	return p, nil
+}
+
+// hostGitConfig returns a setting of git on the host, in the project, or
+// "" when git has none or there is no git.
+func (m *machine) hostGitConfig(key string) string {
+	out, err := exec.Command("git", "-C", m.dir, "config", "--get", key).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // rooted returns p with the roots every project shares named by their
-// paths in top's vmDir. A schematic's plan names them from hypercube's
-// directory, and h9 runs in the project.
+// paths in the user's sharedDir. A schematic's plan names them as
+// sharedRoots does, the same for every user: its base, and its own layer.
 func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
-	if strings.Contains(m.top, ":") {
-		return p, fmt.Errorf("hypercube is in %s, and a plan's dir line can't name a path with a ':'", m.top)
+	if strings.Contains(m.data, ":") {
+		return p, fmt.Errorf("hypercube's data is in %s, and a plan's dir line can't name a path with a ':'", m.data)
 	}
 	shared := map[string]string{
-		filepath.Join(vmDir, baseDir):          m.shared(baseDir),
-		filepath.Join(vmDir, m.name, layerDir): m.shared(m.name, layerDir),
+		sharedRoots + baseDir:                     m.shared(baseDir),
+		sharedRoots + path.Join(m.name, layerDir): m.shared(m.name, layerDir),
 	}
 	return p.Map(func(l plans.Line) plans.Line {
 		if l.Words[0] != "dir" || len(l.Words) != 2 {
@@ -366,45 +445,89 @@ func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 	}), nil
 }
 
-// guarded returns p with a rule for each thing in the project that would
-// change a machine, the project's own plans, or that git on the host runs
-// or obeys: read-only where it is, and where it isn't, not to be made. A
-// schematic's plan can't hold these rules, since h9 refuses one that
-// allows a path that isn't there.
-func (m *machine) guarded(p plans.Builder) plans.Builder {
-	guard := func(name string) {
+// guarded returns p with a rule for each thing of the project the
+// machine can't change: read-only where it is, and where it isn't, not to
+// be made. They are what git on the host runs or obeys; the project's
+// layer and its stamp, which the next machine runs on, and which only a
+// build makes; unless the machine is to edit them, what the next machine
+// is made from, the project's own lines and, when hypercube's directory is
+// in the project, its schematics and modules; and the paths the cubes'
+// readonly names. The rest of the project is the machine's to write, its
+// home among it. A schematic's plan can't hold these rules, since h9
+// refuses one that allows a path that isn't there.
+func (m *machine) guarded(p plans.Builder) (plans.Builder, error) {
+	guard := func(from, name string) {
+		p = p.From(from)
 		if _, err := os.Lstat(filepath.Join(m.dir, name)); err == nil {
 			p = p.AllowRead("./" + name)
 		} else {
 			p = p.DenyRead("./" + name)
 		}
 	}
-	guard(projectCubeFile)
-	guard(planFile)
-	guard(buildPlanFile)
 	if isDir(filepath.Join(m.dir, ".git")) {
-		guard(".git/hooks")
-		guard(".git/config")
+		guard(added, ".git/hooks")
+		guard(added, ".git/config")
 	} else {
 		// No repository, or a file that names one elsewhere, as a
 		// worktree's is: the machine makes none here.
-		guard(".git")
+		guard(added, ".git")
 	}
-	return p
+	guard(added, path.Join(dataDir, m.name, projectDir))
+	guard(added, path.Join(dataDir, m.name, projectStamp))
+	if !m.edit {
+		from := added + ", without --edit"
+		for _, name := range []string{projectCubeFile, planFile, buildPlanFile} {
+			guard(from, name)
+		}
+		top, err := m.topInProject()
+		if err != nil {
+			return p, err
+		}
+		if top != "" {
+			guard(from, path.Join(top, schematicsDir))
+			guard(from, path.Join(top, modulesDir))
+		}
+	}
+	for _, c := range []*cube{m.evaluated, m.projectEvaluated} {
+		if c != nil {
+			for _, r := range c.readonly {
+				guard(r.from+", readonly", r.path)
+			}
+		}
+	}
+	return p.From(added), nil
 }
 
-// hidden returns p without what the project's vmDir holds for every other
+// topInProject returns where hypercube's directory is in the project, "."
+// when it is the project, or "" when it is outside it.
+func (m *machine) topInProject() (string, error) {
+	dir, err := filepath.EvalSymlinks(m.dir)
+	if err != nil {
+		return "", err
+	}
+	top, err := filepath.EvalSymlinks(m.top)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(dir, top)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", nil
+	}
+	return filepath.ToSlash(rel), nil
+}
+
+// hidden returns p without what the project's dataDir holds for every other
 // schematic: its layer, and its home with the harness's login in it. A
 // schematic's plan can't say it, since a new schematic would be a line
 // more in every other one.
 func (m *machine) hidden(p plans.Builder) (plans.Builder, error) {
-	entries, err := os.ReadDir(filepath.Join(m.dir, vmDir))
+	entries, err := os.ReadDir(filepath.Join(m.dir, dataDir))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return p, err
 	}
 	for _, e := range entries {
-		if e.IsDir() && e.Name() != baseDir && e.Name() != m.name {
-			p = p.DenyRead("./" + path.Join(vmDir, e.Name()))
+		if e.IsDir() && e.Name() != m.name {
+			p = p.DenyRead("./" + path.Join(dataDir, e.Name()))
 		}
 	}
 	return p, nil
@@ -454,11 +577,11 @@ func isEnvName(s string) bool {
 	return s != ""
 }
 
-// prepare makes what the plans mount of the project's vmDir: the home,
-// which is the user's to empty or remove. A vmDir it makes ignores itself
+// prepare makes what the plans mount of the project's dataDir: the home,
+// which is the user's to empty or remove. A dataDir it makes ignores itself
 // in git.
 func (m *machine) prepare() error {
-	vm := filepath.Join(m.dir, vmDir)
+	vm := filepath.Join(m.dir, dataDir)
 	if _, err := os.Stat(vm); errors.Is(err, fs.ErrNotExist) {
 		if err := os.Mkdir(vm, 0o755); err != nil {
 			return err

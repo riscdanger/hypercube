@@ -37,7 +37,12 @@ the program is in, else the working directory or one above it.`,
 	root.AddCommand(buildCommand(), runCommand(), printCommand())
 	if top, err := topDir(); err == nil {
 		if name := filepath.Base(self); checkSchematic(top, name) == nil {
-			args = append([]string{"run", name}, args...)
+			// Every argument is the machine's, but a first --edit.
+			run := []string{"run", name}
+			if len(args) > 0 && args[0] == "--"+editFlag {
+				run, args = []string{"run", "--" + editFlag, name}, args[1:]
+			}
+			args = append(run, args...)
 		}
 	}
 	if args == nil {
@@ -71,18 +76,31 @@ or build.plan makes, when it has one.`,
 	return cmd
 }
 
+// editFlag lets the machine change what the next one is made from: see
+// machine.guarded.
+const (
+	editFlag  = "edit"
+	editUsage = "let the machine change HYPERCUBE.star, AGENTS.plan, build.plan, and hypercube's schematics/ and modules/ in this directory"
+)
+
 func runCommand() *cobra.Command {
+	var edit bool
 	cmd := &cobra.Command{
-		Use:   "run <schematic> [program args...]",
+		Use:   "run [--edit] <schematic> [program args...]",
 		Short: "Start the schematic's machine on this directory",
 		Long: `Starts the schematic's machine on this directory. A program here replaces the
-plan's run line.`,
+plan's run line.
+
+The machine can't change what the next machine is made from: this directory's
+HYPERCUBE.star, AGENTS.plan and build.plan, and when hypercube's directory is
+in it, its schematics/ and modules/. --edit lets it.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			m, err := hostMachine(args[0])
 			if err != nil {
 				return err
 			}
+			m.edit = edit
 			// The terminal sends an interrupt to this program as well as
 			// to h9, and it is h9's to act on. Notify, not Ignore: a child
 			// inherits an ignored signal as ignored.
@@ -92,11 +110,13 @@ plan's run line.`,
 	}
 	// What follows the schematic is the program's, flags and all.
 	cmd.Flags().SetInterspersed(false)
+	cmd.Flags().BoolVar(&edit, editFlag, false, editUsage)
 	return cmd
 }
 
 func printCommand() *cobra.Command {
 	var show printed
+	var edit bool
 	cmd := &cobra.Command{
 		Use:   "print <schematic>",
 		Short: "Print the machine's plan in full, and what h9 builds from it",
@@ -106,6 +126,7 @@ func printCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			m.edit = edit
 			return m.print(context.Background(), show)
 		},
 	}
@@ -113,6 +134,7 @@ func printCommand() *cobra.Command {
 	f.BoolVarP(&show.layers, "lines", "l", false, "print the plan's lines as h9 gets them, under the file each is from")
 	f.BoolVarP(&show.harnessBuild, "build", "b", false, "print the plan that builds the harness's layer")
 	f.BoolVarP(&show.projectBuild, "project", "p", false, "print the plan that builds this directory's layer")
+	f.BoolVar(&edit, editFlag, false, "print the machine's plan as run --edit starts it")
 	cmd.MarkFlagsMutuallyExclusive("build", "project")
 	return cmd
 }
@@ -135,5 +157,9 @@ func hostMachine(name string) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &machine{h9: h9, top: top, dir: dir, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}, nil
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	return &machine{h9: h9, top: top, data: filepath.Join(home, dataDir), dir: dir, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}, nil
 }

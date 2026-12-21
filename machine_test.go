@@ -71,13 +71,13 @@ func piped(t *testing.T, m *machine, prog ...string) (args []string, plan string
 // argument.
 func TestCommand(t *testing.T) {
 	dir := top(t, "x9", "memory 1G\nenv TERM=xterm\nrun sh", "X_KEY\nUNSET_KEY\n")
-	for _, d := range []string{baseDir, "x9", "other9"} {
-		if err := os.MkdirAll(filepath.Join(dir, vmDir, d), 0o755); err != nil {
+	for _, d := range []string{"x9", "other9"} {
+		if err := os.MkdirAll(filepath.Join(dir, dataDir, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	host := map[string]string{"X_KEY": "it's a secret", "TERM": "vt100", "HOME": "/home/me"}
-	m := &machine{h9: "h9", top: dir, dir: dir, name: "x9", env: func(name string) string { return host[name] }}
+	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: dir, name: "x9", env: func(name string) string { return host[name] }}
 
 	// The directory is no repository and has no plans of its own, so the
 	// machine makes none there.
@@ -86,11 +86,19 @@ memory 1G
 run sh
 
 # hypercube
+deny read ./.git
+deny read ./.hypercube/x9/project
+deny read ./.hypercube/x9/project.built
+
+# hypercube, without --edit
 deny read ./HYPERCUBE.star
 deny read ./AGENTS.plan
 deny read ./build.plan
-deny read ./.git
-deny read ./.vm/other9
+allow read ./schematics
+deny read ./modules
+
+# hypercube
+deny read ./.hypercube/other9
 env TERM=vt100
 `
 	args, text := piped(t, m, "sh", "-c", "true")
@@ -126,13 +134,12 @@ env TERM=vt100
 // a machine or that git obeys.
 func TestPlan(t *testing.T) {
 	const harness = `# The machine.
-dir ./.vm/alpine:#L:ro
-dir .vm/x9/layer:#L:ro
+dir ~/.hypercube/vm/alpine:#L:ro
+dir ~/.hypercube/vm/x9/layer:#L:ro
 tmp '#L:up'
-dir ./.vm/x9/home:/mnt/home:rw
+dir ./.hypercube/x9/home:/mnt/home:rw
 bind /mnt/home:#L/root:c
 cwd . rw
-allow read ./.vm
 memory 4G
 env TERM=xterm
 env LANG=C.UTF-8
@@ -143,7 +150,7 @@ run claude
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &machine{h9: "h9", top: dir, dir: project, name: "x9", env: func(name string) string {
+	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(name string) string {
 		return map[string]string{"X_KEY": "a-secret", "COLORTERM": "truecolor"}[name]
 	}}
 	text := func(secrets bool) string {
@@ -159,25 +166,30 @@ run claude
 		return plan
 	}
 	roots := "# schematics/x9/AGENTS.plan\n" +
-		"dir '" + dir + "/.vm/alpine:#L:ro'\n" +
-		"dir '" + dir + "/.vm/x9/layer:#L:ro'\n" +
+		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" +
+		"dir '" + dir + "/.hypercube/vm/x9/layer:#L:ro'\n" +
 		"tmp '#L:up'\n" +
-		"dir ./.vm/x9/home:/mnt/home:rw\n"
+		"dir ./.hypercube/x9/home:/mnt/home:rw\n"
 
 	// A bare directory.
 	if got, want := text(false), roots+`bind '/mnt/home:#L/root:c'
 cwd . rw
-allow read ./.vm
 memory 4G
 env TERM=xterm
 env LANG=C.UTF-8
 run claude
 
 # hypercube
+deny read ./.git
+deny read ./.hypercube/x9/project
+deny read ./.hypercube/x9/project.built
+
+# hypercube, without --edit
 deny read ./HYPERCUBE.star
 deny read ./AGENTS.plan
 deny read ./build.plan
-deny read ./.git
+
+# hypercube
 env COLORTERM=truecolor
 `; got != want {
 		t.Errorf("a bare directory's plan is:\n%s\nnot:\n%s", got, want)
@@ -185,21 +197,20 @@ env COLORTERM=truecolor
 
 	// A repository with plans of its own, and another schematic's home.
 	for file, data := range map[string]string{
-		planFile:               "memory 8G  # more, for the compiler\nnetallow tcp!proxy.golang.org!443\nenv LANG=en_US.UTF-8\n",
-		buildPlanFile:          "netallow tcp!dl.google.com!443\nrun /bin/sh -c 'apk add go'\n",
-		".git/hooks/pre-push":  "",
-		".vm/other9/home/note": "",
+		planFile:                      "memory 8G  # more, for the compiler\nnetallow tcp!proxy.golang.org!443\nenv LANG=en_US.UTF-8\n",
+		buildPlanFile:                 "netallow tcp!dl.google.com!443\nrun /bin/sh -c 'apk add go'\n",
+		".git/hooks/pre-push":         "",
+		".hypercube/other9/home/note": "",
 	} {
 		writeFile(t, filepath.Join(project, file), data, 0o644)
 	}
 	if got, want := text(true), roots+`
 # hypercube
-dir './.vm/x9/project:#L:ro'
+dir './.hypercube/x9/project:#L:ro'
 
 # schematics/x9/AGENTS.plan
 bind '/mnt/home:#L/root:c'
 cwd . rw
-allow read ./.vm
 env TERM=xterm
 run claude
 
@@ -209,12 +220,18 @@ netallow tcp!proxy.golang.org!443
 env LANG=en_US.UTF-8
 
 # hypercube
+allow read ./.git/hooks
+deny read ./.git/config
+deny read ./.hypercube/x9/project
+deny read ./.hypercube/x9/project.built
+
+# hypercube, without --edit
 deny read ./HYPERCUBE.star
 allow read ./AGENTS.plan
 allow read ./build.plan
-allow read ./.git/hooks
-deny read ./.git/config
-deny read ./.vm/other9
+
+# hypercube
+deny read ./.hypercube/other9
 env COLORTERM=truecolor
 
 # schematics/x9/credentials
@@ -233,12 +250,12 @@ env X_KEY=a-secret
 	}
 	got, err := p.ToPlan()
 	if want := "# hypercube\n" +
-		"dir '" + dir + "/.vm/alpine:#L:ro'\n" +
-		"dir '" + dir + "/.vm/x9/layer:#L:ro'\n" +
-		`dir './.vm/x9/project:#L:up'
+		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" +
+		"dir '" + dir + "/.hypercube/vm/x9/layer:#L:ro'\n" +
+		`dir './.hypercube/x9/project:#L:up'
 cwd . ro
 deny read ./.env
-deny read ./.vm/x9/home
+deny read ./.hypercube/x9/home
 net outbound
 netallow tcp!dl-cdn.alpinelinux.org!443
 memory 2G
@@ -250,7 +267,7 @@ netallow tcp!dl.google.com!443
 run /bin/sh -c 'apk add go'
 
 # hypercube
-deny read ./.vm/other9
+deny read ./.hypercube/other9
 `; err != nil || got != want {
 		t.Errorf("the plan that builds the project's layer is, %v:\n%s\nnot:\n%s", err, got, want)
 	}
@@ -271,7 +288,7 @@ deny read ./.vm/other9
 	if err := os.Remove(filepath.Join(project, buildPlanFile)); err != nil {
 		t.Fatal(err)
 	}
-	if got := text(false); strings.Contains(got, projectDir) {
+	if got := text(false); strings.Contains(got, "/"+projectDir+":#L") {
 		t.Errorf("with no build.plan, the plan mounts a layer of the project's:\n%s", got)
 	}
 	if p, err := m.projectPlan(); err == nil {
@@ -284,7 +301,7 @@ deny read ./.vm/other9
 // schematic's name the program runs that schematic's machine. What follows
 // the schematic is the machine's, a flag the program has too among it.
 func TestCli(t *testing.T) {
-	dir := top(t, "x9", "dir ./.vm/alpine:#L:ro\nrun sh\n", "")
+	dir := top(t, "x9", "dir ~/.hypercube/vm/alpine:#L:ro\nrun sh\n", "")
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +311,7 @@ func TestCli(t *testing.T) {
 	writeFile(t, h9, "#!/bin/sh\n{ echo \"in $(pwd -P)\"; echo \"arguments: $*\"; cat <&3; } > \"$RECORD\"\n", 0o755)
 	t.Setenv("H9", h9)
 	t.Setenv("HYPERCUBE", dir)
+	t.Setenv("HOME", dir)
 	t.Setenv("RECORD", record)
 	t.Setenv("TERM", "vt100")
 	t.Setenv("COLORTERM", "")
@@ -315,17 +333,30 @@ func TestCli(t *testing.T) {
 	if err := cli("hypercube", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "hypercube build x9") {
 		t.Errorf("a schematic that isn't built: %v", err)
 	}
-	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
-	want := "in " + project + "\narguments: --plan /dev/fd/3 -- sh -c true --help\n" +
-		"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.vm/alpine:#L:ro'\nrun sh\n\n" +
-		"# hypercube\ndeny read ./HYPERCUBE.star\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
+	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
+	const guards = "# hypercube, without --edit\ndeny read ./HYPERCUBE.star\ndeny read ./AGENTS.plan\ndeny read ./build.plan\n\n"
+	ran := func(args, guards string) string {
+		return "in " + project + "\narguments: --plan /dev/fd/3 -- " + args + "\n" +
+			"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.hypercube/vm/alpine:#L:ro'\nrun sh\n\n" +
+			"# hypercube\ndeny read ./.git\ndeny read ./.hypercube/x9/project\ndeny read ./.hypercube/x9/project.built\n\n" + guards +
+			"# hypercube\nenv TERM=vt100\n"
+	}
+	edited := strings.Replace(ran("sh", ""), "\n\n# hypercube\nenv", "\nenv", 1)
 	for _, c := range []struct {
 		self string
 		args []string
+		want string
 	}{
-		{"hypercube", []string{"run", "x9", "sh", "-c", "true", "--help"}},
-		{"/usr/local/bin/x9", []string{"sh", "-c", "true", "--help"}},
+		{"hypercube", []string{"run", "x9", "sh", "-c", "true", "--help"}, ran("sh -c true --help", guards)},
+		{"/usr/local/bin/x9", []string{"sh", "-c", "true", "--help"}, ran("sh -c true --help", guards)},
+		// --edit is the program's before the schematic, and the machine's
+		// after it, but under the schematic's name as its first argument.
+		{"hypercube", []string{"run", "--edit", "x9", "sh"}, edited},
+		{"/usr/local/bin/x9", []string{"--edit", "sh"}, edited},
+		{"hypercube", []string{"run", "x9", "sh", "--edit"}, ran("sh --edit", guards)},
+		{"/usr/local/bin/x9", []string{"sh", "--edit"}, ran("sh --edit", guards)},
 	} {
+		want := c.want
 		os.Remove(record)
 		if err := cli(c.self, c.args); err != nil {
 			t.Errorf("%s %q: %v", c.self, c.args, err)
@@ -335,13 +366,13 @@ func TestCli(t *testing.T) {
 		}
 	}
 	// What the machine keeps is in the project, in a directory git ignores.
-	if got, _ := os.ReadFile(filepath.Join(project, vmDir, ".gitignore")); string(got) != "*\n" {
-		t.Errorf("the project's %s/.gitignore holds %q", vmDir, got)
+	if got, _ := os.ReadFile(filepath.Join(project, dataDir, ".gitignore")); string(got) != "*\n" {
+		t.Errorf("the project's %s/.gitignore holds %q", dataDir, got)
 	}
-	if !isDir(filepath.Join(project, vmDir, "x9", homeDir)) {
+	if !isDir(filepath.Join(project, dataDir, "x9", homeDir)) {
 		t.Errorf("the project has no home for the machine")
 	}
-	if isDir(filepath.Join(dir, vmDir, "x9", homeDir)) {
+	if isDir(filepath.Join(dir, dataDir, "x9", homeDir)) {
 		t.Errorf("the machine's home is in hypercube's directory, not the project")
 	}
 
@@ -399,24 +430,24 @@ func TestCheckSchematic(t *testing.T) {
 // make; the file is guarded as the plan files are; and the layer is to be
 // built again when the file changes.
 func TestProjectCubePlan(t *testing.T) {
-	dir := top(t, "x9", "dir ./.vm/alpine:#L:ro\nmemory 4G\nrun claude\n", "")
-	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
+	dir := top(t, "x9", "dir ~/.hypercube/vm/alpine:#L:ro\nmemory 4G\nrun claude\n", "")
+	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	const src = `cube(memory = "8G", env = {"GOPROXY": "off"}, build = [sh("sh ./setup.sh")], build_net = ["proxy.golang.org"])`
 	writeFile(t, filepath.Join(project, projectCubeFile), src, 0o644)
-	m := &machine{h9: "h9", top: dir, dir: project, name: "x9", env: func(string) string { return "" }}
+	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(string) string { return "" }}
 	p, err := m.plan(false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := p.ToPlan()
 	if want := "# schematics/x9/AGENTS.plan\n" +
-		"dir '" + dir + "/.vm/alpine:#L:ro'\n" + `
+		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" + `
 # hypercube
-dir './.vm/x9/project:#L:ro'
+dir './.hypercube/x9/project:#L:ro'
 
 # schematics/x9/AGENTS.plan
 run claude
@@ -426,10 +457,14 @@ memory 8G
 env GOPROXY=off
 
 # hypercube
+deny read ./.git
+deny read ./.hypercube/x9/project
+deny read ./.hypercube/x9/project.built
+
+# hypercube, without --edit
 allow read ./HYPERCUBE.star
 deny read ./AGENTS.plan
 deny read ./build.plan
-deny read ./.git
 `; err != nil || got != want {
 		t.Errorf("the plan of a project with %s is, %v:\n%s\nnot:\n%s", projectCubeFile, err, got, want)
 	}
@@ -451,10 +486,17 @@ deny read ./.git
 	if err := m.ready(); err != nil {
 		t.Fatal(err)
 	}
+	// The layer is built from what the file makes of its build: a comment
+	// changes nothing, and a step does.
 	writeFile(t, filepath.Join(project, projectCubeFile), src+"\n# changed\n", 0o644)
 	m.projectEvaluated = nil
+	if err := m.ready(); err != nil {
+		t.Errorf("after a comment in %s, ready: %v", projectCubeFile, err)
+	}
+	writeFile(t, filepath.Join(project, projectCubeFile), strings.Replace(src, "setup.sh", "setup.sh again", 1), 0o644)
+	m.projectEvaluated = nil
 	if err := m.ready(); err == nil || !strings.Contains(err.Error(), "older") {
-		t.Errorf("after a change to %s, ready: %v", projectCubeFile, err)
+		t.Errorf("after a change to a step of %s, ready: %v", projectCubeFile, err)
 	}
 
 	// With no build steps, the project has no layer.
@@ -463,7 +505,7 @@ deny read ./.git
 	if wants, err := m.projectWants(); wants != "" || err != nil {
 		t.Errorf("a project's file with no steps wants a layer: %q, %v", wants, err)
 	}
-	if p, _ := m.plan(false); strings.Contains(must(p.ToPlan()), projectDir) {
+	if p, _ := m.plan(false); strings.Contains(must(p.ToPlan()), "/"+projectDir+":#L") {
 		t.Errorf("with no steps, the plan mounts a layer of the project's:\n%s", must(p.ToPlan()))
 	}
 }
@@ -473,4 +515,103 @@ func must(s string, err error) string {
 		return err.Error()
 	}
 	return s
+}
+
+// A project's git(), from the modules, gives its machine the host's git
+// user as git on the host has it, in no file; a name and email the file
+// gives are its own, and a project that asks for none gets none.
+func TestGitIdentity(t *testing.T) {
+	dir := top(t, "x9", "run sh\n", "")
+	for _, name := range []string{"git.star", "go.star"} {
+		writeFile(t, filepath.Join(dir, modulesDir, name), repoFile(t, filepath.Join(modulesDir, name)), 0o644)
+	}
+	project := t.TempDir()
+	host := map[string]string{"user.name": "Host User", "user.email": "host@example.com"}
+	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9",
+		env: func(string) string { return "" }, gitConfig: func(key string) string { return host[key] }}
+	text := func(src string) (string, error) {
+		writeFile(t, filepath.Join(project, projectCubeFile), src, 0o644)
+		m.projectEvaluated = nil
+		p, err := m.plan(false)
+		if err != nil {
+			return "", err
+		}
+		return p.ToPlan()
+	}
+	got, err := text("load('git.star', 'git')\ncube(layers = [git()])")
+	if want := "\n# hypercube, git config\nenv 'GIT_AUTHOR_NAME=Host User'\nenv 'GIT_COMMITTER_NAME=Host User'\n" +
+		"env GIT_AUTHOR_EMAIL=host@example.com\nenv GIT_COMMITTER_EMAIL=host@example.com\n"; err != nil || !strings.HasSuffix(got, want) {
+		t.Errorf("git(): the plan is, %v:\n%s\nwith no %q", err, got, want)
+	}
+	got, err = text("load('git.star', 'git')\ncube(layers = [git(name = 'Bot')])")
+	if err != nil || !strings.Contains(got, "\nenv GIT_AUTHOR_NAME=Bot\n") || strings.Contains(got, "Host User") || !strings.Contains(got, "\nenv GIT_AUTHOR_EMAIL=host@example.com\n") {
+		t.Errorf("git(name): the plan is, %v:\n%s", err, got)
+	}
+	if got, err = text(`cube(env = {"A": "1"})`); err != nil || strings.Contains(got, "GIT_") {
+		t.Errorf("with no git(), the plan is, %v:\n%s", err, got)
+	}
+	host["user.name"] = "Two\nLines"
+	if _, err := text("load('git.star', 'git')\ncube(layers = [git()])"); err == nil || !strings.Contains(err.Error(), "newline") {
+		t.Errorf("a git user.name with a newline: %v", err)
+	}
+}
+
+// Without --edit, the machine can't change what the next one is made
+// from: the project's lines, and hypercube's schematics and modules when
+// hypercube's directory is in the project, as a checkout of it in tools/
+// is. Neither can it change what a cube's readonly names, with --edit too.
+func TestGuarded(t *testing.T) {
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(project, "tools", "hyper cube")
+	writeFile(t, filepath.Join(dir, schematicsDir, "x9", planFile), "run sh\n", 0o644)
+	writeFile(t, filepath.Join(dir, modulesDir, "docs.star"), `def docs(): return layer(readonly = ["docs"])`, 0o644)
+	writeFile(t, filepath.Join(project, projectCubeFile), `load("docs.star", "docs")
+cube(layers = [docs()], readonly = ["keys", "docs"])`, 0o644)
+	writeFile(t, filepath.Join(project, "docs", "README"), "", 0o644)
+	m := &machine{h9: "h9", top: dir, data: filepath.Join(project, "data"), dir: project, name: "x9", env: func(string) string { return "" }}
+	text := func(edit bool) string {
+		t.Helper()
+		m.edit, m.projectEvaluated = edit, nil
+		p, err := m.plan(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return must(p.ToPlan())
+	}
+	const readonly = `
+# modules/docs.star, readonly
+allow read ./docs
+
+# HYPERCUBE.star, readonly
+deny read ./keys
+`
+	if got, want := text(false), `# schematics/x9/AGENTS.plan
+run sh
+
+# hypercube
+deny read ./.git
+deny read ./.hypercube/x9/project
+deny read ./.hypercube/x9/project.built
+
+# hypercube, without --edit
+allow read ./HYPERCUBE.star
+deny read ./AGENTS.plan
+deny read ./build.plan
+allow read './tools/hyper cube/schematics'
+allow read './tools/hyper cube/modules'
+`+readonly; got != want {
+		t.Errorf("without --edit, the plan is:\n%s\nnot:\n%s", got, want)
+	}
+	if got, want := text(true), "# schematics/x9/AGENTS.plan\nrun sh\n\n# hypercube\ndeny read ./.git\ndeny read ./.hypercube/x9/project\ndeny read ./.hypercube/x9/project.built\n"+readonly; got != want {
+		t.Errorf("with --edit, the plan is:\n%s\nnot:\n%s", got, want)
+	}
+
+	// hypercube's directory outside the project is none of its paths.
+	m.dir = filepath.Join(project, "docs")
+	if got := text(false); strings.Contains(got, "tools") {
+		t.Errorf("with hypercube's directory outside the project, the plan is:\n%s", got)
+	}
 }

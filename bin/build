@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # $ build hypercube [ dist/hypercube ] # default path, gitignored
-# $ build hypercube .vm/hypercube      # to link to: read-only in a machine
+# $ build hypercube ~/.hypercube/bin/hypercube  # to link to: no machine reaches it
 
 cmd=$1
 out=${2:-dist/$1}

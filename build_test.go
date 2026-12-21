@@ -69,7 +69,7 @@ func TestBuildBase(t *testing.T) {
 	}
 	asked := mirror(t, root, "")
 	var said bytes.Buffer
-	m := &machine{top: t.TempDir(), name: "x9", stderr: &said}
+	m := &machine{top: t.TempDir(), data: t.TempDir(), name: "x9", stderr: &said}
 	for range 2 {
 		if err := m.buildBase(context.Background()); err != nil {
 			t.Fatal(err)
@@ -78,12 +78,12 @@ func TestBuildBase(t *testing.T) {
 	if *asked != 1 {
 		t.Errorf("the mirror was asked %d times for a root built once", *asked)
 	}
-	release := filepath.Join(m.top, vmDir, baseDir, "etc", "alpine-release")
+	release := m.shared(baseDir, "etc", "alpine-release")
 	if data, err := os.ReadFile(release); err != nil || string(data) != "./etc/alpine-release" {
 		t.Errorf("%s holds %q, %v", release, data, err)
 	}
-	if entries, err := os.ReadDir(filepath.Join(m.top, vmDir)); err != nil || len(entries) != 1 {
-		t.Errorf("%s holds %v, %v, not the root alone", vmDir, entries, err)
+	if entries, err := os.ReadDir(m.shared()); err != nil || len(entries) != 1 {
+		t.Errorf("%s holds %v, %v, not the root alone", m.shared(), entries, err)
 	}
 }
 
@@ -95,13 +95,13 @@ func TestBuildBaseRefusesAnotherRoot(t *testing.T) {
 	}
 	pinned := fmt.Sprintf("%x", sha256.Sum256([]byte("the root that was pinned")))
 	mirror(t, root, pinned)
-	m := &machine{top: t.TempDir(), name: "x9", stderr: io.Discard}
+	m := &machine{top: t.TempDir(), data: t.TempDir(), name: "x9", stderr: io.Discard}
 	err = m.buildBase(context.Background())
 	if err == nil || !strings.Contains(err.Error(), pinned) || !strings.Contains(err.Error(), fmt.Sprintf("%x", sha256.Sum256(root))) {
 		t.Errorf("the error doesn't name the pinned hash and the root's: %v", err)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(m.top, vmDir)); len(entries) != 0 {
-		t.Errorf("%s holds %v after a refused root", vmDir, entries)
+	if entries, _ := os.ReadDir(m.shared()); len(entries) != 0 {
+		t.Errorf("%s holds %v after a refused root", m.shared(), entries)
 	}
 }
 
@@ -122,13 +122,13 @@ func TestBuildLayer(t *testing.T) {
 	h9 := filepath.Join(dir, "h9")
 	writeFile(t, h9, `#!/bin/sh
 [ "$1 $2" = "--plan /dev/fd/3" ] && grep -q "^run build-x9$" <&3 || { echo "arguments: $*" >&2; exit 2; }
-[ -z "$(ls .vm/x9/layer)" ] || { echo "the layer isn't empty" >&2; exit 2; }
-echo built >> .vm/x9/layer/file
+[ -z "$(ls .hypercube/vm/x9/layer)" ] || { echo "the layer isn't empty" >&2; exit 2; }
+echo built >> .hypercube/vm/x9/layer/file
 echo run >> runs
 [ ! -e fail ]
 `, 0o755)
 	var said bytes.Buffer
-	m := &machine{h9: h9, top: dir, dir: t.TempDir(), name: "x9", stdout: &said, stderr: &said}
+	m := &machine{h9: h9, top: dir, data: filepath.Join(dir, dataDir), dir: t.TempDir(), name: "x9", stdout: &said, stderr: &said}
 	runs := func() int {
 		data, _ := os.ReadFile(filepath.Join(dir, "runs"))
 		return strings.Count(string(data), "\n")
@@ -180,15 +180,15 @@ func TestBuildProject(t *testing.T) {
 	h9 := filepath.Join(dir, "h9")
 	writeFile(t, h9, `#!/bin/sh
 [ "$1 $2" = "--plan /dev/fd/3" ] || { echo "arguments: $*" >&2; exit 2; }
-grep -q "^dir './.vm/x9/project:#L:up'$" <&3 || { echo "the plan has no layer to write" >&2; exit 2; }
-[ -z "$(ls .vm/x9/project)" ] || { echo "the layer isn't empty" >&2; exit 2; }
-echo built >> .vm/x9/project/file
+grep -q "^dir './.hypercube/x9/project:#L:up'$" <&3 || { echo "the plan has no layer to write" >&2; exit 2; }
+[ -z "$(ls .hypercube/x9/project)" ] || { echo "the layer isn't empty" >&2; exit 2; }
+echo built >> .hypercube/x9/project/file
 echo run >> runs
 [ ! -e fail ]
 `, 0o755)
 	project := t.TempDir()
 	var said bytes.Buffer
-	m := &machine{h9: h9, top: dir, dir: project, name: "x9", env: func(string) string { return "" }, stdout: &said, stderr: &said}
+	m := &machine{h9: h9, top: dir, data: t.TempDir(), dir: project, name: "x9", env: func(string) string { return "" }, stdout: &said, stderr: &said}
 	runs := func() int {
 		data, _ := os.ReadFile(filepath.Join(project, "runs"))
 		return strings.Count(string(data), "\n")

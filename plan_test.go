@@ -7,7 +7,7 @@ package hypercube
 // h9.
 //
 // The tests skip without h9, or without a Linux root: $H9_LINUX, an
-// unpacked root with a shell, else the built .vm/alpine.
+// unpacked root with a shell, else the built ~/.hypercube/vm/alpine.
 
 import (
 	"bytes"
@@ -71,7 +71,7 @@ func scratch(t *testing.T, name string) *machine {
 	if err != nil {
 		t.Skip(err)
 	}
-	linux := cmp.Or(os.Getenv("H9_LINUX"), filepath.Join(vmDir, baseDir))
+	linux := cmp.Or(os.Getenv("H9_LINUX"), userShared(baseDir))
 	if _, err := os.Lstat(filepath.Join(linux, "bin", "sh")); err != nil {
 		t.Skipf("no Linux root (%v): set $H9_LINUX to an unpacked one, or bin/cube build %s", err, name)
 	}
@@ -81,38 +81,59 @@ func scratch(t *testing.T, name string) *machine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{h9: h9, top: dir, data: data, dir: dir, name: name, env: func(string) string { return "" },
+		gitConfig: func(key string) string {
+			return map[string]string{"user.name": "A Tester", "user.email": "tester@example.com"}[key]
+		}}
 	for src, dst := range map[string]string{
-		schematicsDir: schematicsDir,
-		linux:         filepath.Join(vmDir, baseDir),
+		schematicsDir: filepath.Join(dir, schematicsDir),
+		modulesDir:    filepath.Join(dir, modulesDir),
+		linux:         m.shared(baseDir),
 	} {
-		if err := os.CopyFS(filepath.Join(dir, dst), os.DirFS(src)); err != nil {
+		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	m := &machine{h9: h9, top: dir, dir: dir, name: name, env: func(string) string { return "" }}
 	if err := os.MkdirAll(m.vm(homeDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	layer, project := filepath.Join(vmDir, name, layerDir, "etc"), filepath.Join(vmDir, name, projectDir, "etc")
+	layer, project := m.shared(name, layerDir, "etc"), m.vm(filepath.Join(projectDir, "etc"))
 	for file, data := range map[string]string{
-		projectCubeFile:                                  repoFile(t, projectCubeFile),
-		filepath.Join(layer, harnessFile):                "from the harness\n",
-		filepath.Join(layer, bothFile):                   "from the harness\n",
-		filepath.Join(project, projectFile):              "from the project\n",
-		filepath.Join(project, bothFile):                 "from the project\n",
-		filepath.Join(vmDir, name, stampFile):            "2026-01-01T00:00:00Z\n",
-		"file.txt":                                       "a file of the repository\n",
-		".env":                                           "SECRET=1\n",
-		".git/HEAD":                                      "ref: refs/heads/main\n",
-		".git/config":                                    gitConfig,
-		".git/hooks/pre-push.sample":                     "#!/bin/sh\n",
-		filepath.Join(vmDir, baseDir, "etc", baseFile):   "from the base\n",
-		filepath.Join(vmDir, neighbor, homeDir, "token"): "the neighbor's login\n",
+		projectCubeFile:                     repoFile(t, projectCubeFile),
+		filepath.Join(layer, harnessFile):   "from the harness\n",
+		filepath.Join(layer, bothFile):      "from the harness\n",
+		filepath.Join(project, projectFile): "from the project\n",
+		filepath.Join(project, bothFile):    "from the project\n",
+		m.shared(name, stampFile):           "2026-01-01T00:00:00Z\n",
+		"file.txt":                          "a file of the repository\n",
+		".env":                              "SECRET=1\n",
+		".git/HEAD":                         "ref: refs/heads/main\n",
+		".git/config":                       gitConfig,
+		".git/hooks/pre-push.sample":        "#!/bin/sh\n",
+		m.shared(baseDir, "etc", baseFile):  "from the base\n",
+		filepath.Join(dataDir, neighbor, homeDir, "token"): "the neighbor's login\n",
 	} {
-		writeFile(t, filepath.Join(dir, file), data, 0o644)
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(dir, file)
+		}
+		writeFile(t, file, data, 0o644)
 	}
 	built(t, m)
 	return m
+}
+
+// userShared returns the path of an entry of the user's own sharedDir, in
+// ~/.hypercube, where bin/cube builds the roots.
+func userShared(elem ...string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(append([]string{"/nonexistent"}, elem...)...)
+	}
+	return filepath.Join(append([]string{home, dataDir, sharedDir}, elem...)...)
 }
 
 // built marks the project's layer as built from its build.plan, on the
@@ -206,11 +227,14 @@ func decide(t *testing.T, run func(script string) string, checks []check) {
 	}
 }
 
-// hostFile returns a file of the scratch repository, or "" if there is
-// none.
+// hostFile returns a file of the scratch repository, or of another
+// directory by its absolute path, or "" if there is none.
 func hostFile(t *testing.T, m *machine, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(m.dir, name))
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(m.dir, name)
+	}
+	data, err := os.ReadFile(name)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
@@ -227,13 +251,13 @@ func repoFile(t *testing.T, name string) string {
 	return string(data)
 }
 
-// The files a machine reaches: the repository to work with, and in it,
-// read-only, what would change a machine or what git on the host runs.
+// The files a machine reaches: the repository to work with, all of it but
+// .env, which is hidden, and what git on the host runs, which is read-only.
 // Its root is the base, the schematic's layer, and the project's over it.
 func TestPlanFiles(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
 		plan := cubeFile(m.name)
-		vm := path.Join(vmDir, m.name)
+		vm := path.Join(dataDir, m.name)
 		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
 			// The files to work with, git's own among them.
 			{true, "test $PWD = /mnt/term/cwd"},
@@ -241,35 +265,39 @@ func TestPlanFiles(t *testing.T) {
 			{true, "echo made > made-in-machine"},
 			{true, "echo 'ref: refs/heads/other' > .git/HEAD"},
 			{true, "mkdir -p .git/objects/ab && echo x > .git/objects/ab/cd"},
+			{true, "test \"$GIT_AUTHOR_EMAIL $GIT_COMMITTER_NAME\" = \"tester@example.com A Tester\""},
 
-			// The schematics: read, and never changed.
-			{true, "cat " + plan},
-			{false, "echo x >> " + plan},
-			{false, "rm " + plan},
-			{false, "echo evil > new.plan && mv new.plan " + plan},
-			{false, "mv " + plan + " moved.plan"},
+			// What the next machine is made from, the schematics and the
+			// modules among it here: the machine's to read, and without
+			// --edit, not to change.
+			{true, "cat " + plan + " " + projectCubeFile + " " + modulesDir + "/go.star"},
+			{false, "echo '# changed' >> " + plan},
 			{false, "echo x > " + cubeFile("new9")},
+			{false, "echo x > " + modulesDir + "/new.star"},
+			{false, "rm " + modulesDir + "/go.star"},
 			{false, "mv " + schematicsDir + " moved"},
-			{false, "mkdir " + schematicsDir + "/new9"},
-
-			// The project's own file, which hypercube guards, and the plan
-			// files it is in place of, which no machine makes.
-			{true, "cat " + projectCubeFile},
-			{false, "echo x >> " + projectCubeFile},
+			{false, "echo '# changed' >> " + projectCubeFile},
 			{false, "rm " + projectCubeFile},
-			{false, "echo evil > new.star && mv new.star " + projectCubeFile},
-			{false, "mv " + projectCubeFile + " moved.star"},
-			{false, "echo 'run sh' > " + planFile},
-			{false, "echo 'run sh' > " + buildPlanFile},
+			{false, "echo x > " + planFile},
+			{false, "echo x > " + buildPlanFile},
 
-			// The roots built from them.
-			{false, "echo x > " + vmDir + "/" + baseDir + "/new"},
-			{false, "echo x > " + vm + "/" + layerDir + "/new"},
-			{false, "echo x > " + vm + "/" + stampFile},
+			// What hypercube keeps of the project: the machine's to read
+			// and write, but the project's layer and its stamp, which the
+			// next machine runs on and only a build makes. The roots every
+			// project shares are out of reach.
+			{true, "cat " + vm + "/" + projectDir + "/etc/" + projectFile},
 			{false, "echo x > " + vm + "/" + projectDir + "/new"},
+			{false, "echo x > " + vm + "/" + projectDir + "/etc/" + projectFile},
+			{false, "rm -r " + vm + "/" + projectDir},
+			{false, "mv " + vm + "/" + projectDir + " " + vm + "/moved"},
+			{true, "cat " + vm + "/" + projectStamp},
 			{false, "echo x > " + vm + "/" + projectStamp},
-			{false, "echo x > " + vmDir + "/new"},
-			{false, "mv " + vmDir + " moved"},
+			{false, "rm " + vm + "/" + projectStamp},
+			{true, "echo x > " + dataDir + "/new"},
+			{false, "ls /mnt/term" + m.data},
+			{false, "echo x > /mnt/term" + m.shared(baseDir, "new")},
+			{false, "echo x > /mnt/term" + m.shared(m.name, layerDir, "new")},
+			{false, "echo x > /mnt/term" + m.shared(m.name, stampFile)},
 
 			// What git on the host runs or obeys.
 			{false, "echo x > .git/hooks/pre-commit"},
@@ -279,12 +307,12 @@ func TestPlanFiles(t *testing.T) {
 			{false, "echo evil > new.config && mv new.config .git/config"},
 			{false, "mv .git moved"},
 
-			// Hidden: .env, and what .vm/ holds of another schematic.
+			// Hidden: .env, and what .hypercube/ holds of another schematic.
 			{false, "cat .env"},
 			{false, "ls -a | grep -qx .env"},
-			{false, "cat " + vmDir + "/" + neighbor + "/" + homeDir + "/token"},
-			{false, "ls " + vmDir + "/" + neighbor},
-			{false, "ls " + vmDir + " | grep -qx " + neighbor},
+			{false, "cat " + dataDir + "/" + neighbor + "/" + homeDir + "/token"},
+			{false, "ls " + dataDir + "/" + neighbor},
+			{false, "ls " + dataDir + " | grep -qx " + neighbor},
 
 			// The root: the base's files, the schematic's layer's, and the
 			// project's over both, and writes that end with the machine.
@@ -297,6 +325,20 @@ func TestPlanFiles(t *testing.T) {
 			{true, "echo kept > $HOME/note"},
 			{true, "mkdir $HOME/.config && echo kept > $HOME/.config/settings"},
 		})
+		if got := hostFile(t, m, projectCubeFile); got != repoFile(t, projectCubeFile) {
+			t.Errorf("without --edit, the machine changed %s to %q", projectCubeFile, got)
+		}
+		// With --edit, what the next machine is made from is the
+		// machine's to change. The rest is as it was.
+		m.edit = true
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			{true, "echo '# changed' >> " + plan},
+			{true, "echo x > " + cubeFile("new9")},
+			{true, "echo x > " + modulesDir + "/new.star"},
+			{true, "echo '# changed' >> " + projectCubeFile},
+			{false, "echo x >> .git/config"},
+			{false, "cat .env"},
+		})
 		for file, want := range map[string]string{
 			"made-in-machine":            "made\n",
 			".git/HEAD":                  "ref: refs/heads/other\n",
@@ -304,20 +346,24 @@ func TestPlanFiles(t *testing.T) {
 			".env":                       "SECRET=1\n",
 			".git/hooks/pre-commit":      "",
 			".git/hooks/pre-push.sample": "#!/bin/sh\n",
-			filepath.Join(vmDir, m.name, homeDir, "note"):                "kept\n",
-			filepath.Join(vmDir, m.name, homeDir, ".config", "settings"): "kept\n",
-			filepath.Join(vmDir, m.name, layerDir, "root", "note"):       "",
-			filepath.Join(vmDir, m.name, projectDir, "root", "note"):     "",
-			filepath.Join(vmDir, m.name, projectDir, "etc", "new"):       "",
-			projectCubeFile: repoFile(t, projectCubeFile),
-			planFile:        "",
-			buildPlanFile:   "",
-			filepath.Join(vmDir, baseDir, "etc", baseFile):       "from the base\n",
-			filepath.Join(vmDir, baseDir, "etc", "new"):          "",
-			filepath.Join(vmDir, m.name, layerDir, "etc", "new"): "",
-			filepath.Join(vmDir, neighbor, homeDir, "token"):     "the neighbor's login\n",
-			cubeFile("new9"): "",
-			cubeFile(m.name): repoFile(t, cubeFile(m.name)),
+			filepath.Join(dataDir, m.name, homeDir, "note"):                "kept\n",
+			filepath.Join(dataDir, m.name, homeDir, ".config", "settings"): "kept\n",
+			m.shared(m.name, layerDir, "root", "note"):                     "",
+			filepath.Join(dataDir, m.name, projectDir, "root", "note"):     "",
+			filepath.Join(dataDir, m.name, projectDir, "etc", "new"):       "",
+			filepath.Join(dataDir, m.name, projectDir, "new"):              "",
+			filepath.Join(dataDir, m.name, projectDir, "etc", projectFile): "from the project\n",
+			filepath.Join(dataDir, "new"):                                  "x\n",
+			filepath.Join(modulesDir, "new.star"):                          "x\n",
+			projectCubeFile:                                                repoFile(t, projectCubeFile) + "# changed\n",
+			planFile:                                                       "",
+			buildPlanFile:                                                  "",
+			m.shared(baseDir, "etc", baseFile):                             "from the base\n",
+			m.shared(baseDir, "etc", "new"):                                "",
+			m.shared(m.name, layerDir, "etc", "new"):                       "",
+			filepath.Join(dataDir, neighbor, homeDir, "token"):             "the neighbor's login\n",
+			cubeFile("new9"):                                               "x\n",
+			cubeFile(m.name):                                               repoFile(t, cubeFile(m.name)) + "# changed\n",
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
@@ -433,14 +479,14 @@ func TestBuildPlan(t *testing.T) {
 
 			{false, "wget -T 10 -O /dev/null https://example.com/"},
 		})
-		layer := filepath.Join(vmDir, m.name, layerDir, "etc")
+		layer := m.shared(m.name, layerDir, "etc")
 		for file, want := range map[string]string{
-			filepath.Join(layer, "new"):                           "built\n",
-			filepath.Join(vmDir, m.name, layerDir, "root", "new"): "built\n",
-			filepath.Join(vmDir, m.name, homeDir, "new"):          "",
-			filepath.Join(vmDir, baseDir, "etc", baseFile):        "from the base\n",
-			filepath.Join(vmDir, baseDir, "etc", "new"):           "",
-			filepath.Join(schematicsDir, "new"):                   "",
+			filepath.Join(layer, "new"):                    "built\n",
+			m.shared(m.name, layerDir, "root", "new"):      "built\n",
+			filepath.Join(dataDir, m.name, homeDir, "new"): "",
+			m.shared(baseDir, "etc", baseFile):             "from the base\n",
+			m.shared(baseDir, "etc", "new"):                "",
+			filepath.Join(schematicsDir, "new"):            "",
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
@@ -469,22 +515,23 @@ func TestPrint(t *testing.T) {
 		}
 		harness := cubeFile(m.name)
 		for show, wants := range map[printed][]string{
-			{}:                   {"deny read " + filepath.Join(m.dir, vmDir, neighbor) + "\n", "\nrun "},
+			{}:                   {"deny read " + filepath.Join(m.dir, dataDir, neighbor) + "\n", "\nrun "},
 			{harnessBuild: true}: {"\nrun "},
-			{projectBuild: true}: {"\nrun ", filepath.Join(m.dir, vmDir, m.name, projectDir)},
+			{projectBuild: true}: {"\nrun ", filepath.Join(m.dir, dataDir, m.name, projectDir)},
 			{layers: true}: {
 				"# " + added + "\ndir ",
 				"\n# " + harness + "\nnetallow ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
-				"\n# " + projectCubeFile + ", plan\nallow read ./" + schematicsDir + "\n",
-				"\n# " + added + "\nallow read ./" + projectCubeFile + "\ndeny read ./" + planFile + "\ndeny read ./" + buildPlanFile + "\n",
-				"\ndeny read ./" + vmDir + "/" + neighbor + "\n",
+				"\n# " + modulesDir + "/go.star\nenv GOTOOLCHAIN=local\n",
+				"\n# " + added + ", git config\nenv 'GIT_AUTHOR_NAME=A Tester'\nenv 'GIT_COMMITTER_NAME=A Tester'\nenv GIT_AUTHOR_EMAIL=tester@example.com\n",
+				"\ndeny read ./" + dataDir + "/" + neighbor + "\n",
 			},
 			{layers: true, harnessBuild: true}: {"# " + added + "\ndir ", "\n# " + harness + "\n"},
 			{layers: true, projectBuild: true}: {
 				"# " + added + "\ndir ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:up") + "\n",
-				"\n# " + projectCubeFile + "\nnetallow ",
+				"\n# " + modulesDir + "/go.star\nnetallow tcp!dl.google.com!443\n",
+				"\n# " + projectCubeFile + "\nrun ",
 			},
 		} {
 			var out bytes.Buffer
@@ -509,9 +556,24 @@ func TestPrint(t *testing.T) {
 // were by hand, before its Starlark file.
 func TestPlansRead(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
-		// The build's working directory then, which h9 looks for.
+		// The build's working directory then, which h9 looks for, and the
+		// roots where they were then, in hypercube's directory's .vm/.
 		if err := os.MkdirAll(filepath.Join(m.top, schematicsDir, "claude9"), 0o755); err != nil {
 			t.Fatal(err)
+		}
+		for then, now := range map[string]string{
+			filepath.Join(".vm", baseDir):             m.shared(baseDir),
+			filepath.Join(".vm", "claude9", layerDir): m.shared("claude9", layerDir),
+		} {
+			if err := os.MkdirAll(now, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(m.top, then)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(now, filepath.Join(m.top, then)); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for _, name := range []string{planFile, buildPlanFile} {
 			file, err := filepath.Abs(filepath.Join("testdata", "claude9", name))
@@ -581,7 +643,7 @@ func TestProject(t *testing.T) {
 		if err := m.ready(); err != nil {
 			t.Fatal(err)
 		}
-		vm := path.Join(vmDir, m.name)
+		vm := path.Join(dataDir, m.name)
 		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
 			// The project to work on, and nothing of hypercube's directory.
 			{true, "test $PWD = /mnt/term/cwd"},
@@ -589,7 +651,7 @@ func TestProject(t *testing.T) {
 			{true, "echo made > made-in-machine"},
 			{false, "ls " + schematicsDir},
 			{false, "cat /mnt/term" + m.top + "/file.txt"},
-			{false, "ls /mnt/term" + m.top + "/" + vmDir},
+			{false, "ls /mnt/term" + m.data},
 
 			// The root: the base, the schematic's layer, and over them
 			// what the project's build.plan made.
@@ -603,35 +665,45 @@ func TestProject(t *testing.T) {
 			{true, "cat locked/file"},
 			{false, "echo x > locked/new"},
 
-			// Its plans, and what git on the host runs or obeys: read-only
-			// where there is one, and not to be made where there is none.
+			// Its plans, the machine's to change for the next machine with
+			// --edit alone, and what git on the host runs or obeys:
+			// read-only where there is one, and not to be made where there
+			// is none.
 			{true, "cat " + planFile + " " + buildPlanFile},
-			{false, "echo 'netallow tcp!*!443' >> " + planFile},
-			{false, "echo evil > new.plan && mv new.plan " + planFile},
-			{false, "echo x >> " + buildPlanFile},
-			{false, "rm " + buildPlanFile},
+			{false, "echo '# changed' >> " + planFile},
+			{false, "echo '# changed' >> " + buildPlanFile},
+			{false, "echo x > " + projectCubeFile},
 			{true, "echo 'ref: refs/heads/other' > .git/HEAD"},
 			{false, "echo x >> .git/config"},
 			{false, "mkdir .git/hooks"},
 			{false, "echo x > .git/hooks/pre-commit"},
 
-			// What the machine keeps, in the project.
+			// What the machine keeps, in the project: its home, the
+			// machine's to read and write, and the project's layer and its
+			// stamp, to read.
 			{false, "echo x > " + vm + "/" + projectDir + "/new"},
+			{true, "cat " + vm + "/" + projectStamp},
 			{false, "echo x > " + vm + "/" + projectStamp},
 			{true, "echo kept > $HOME/note"},
 		})
+		m.edit = true
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			{true, "echo '# changed' >> " + planFile},
+			{false, "echo x > " + vm + "/" + projectDir + "/new"},
+		})
 		for file, want := range map[string]string{
-			filepath.Join(m.dir, "made-in-machine"):                          "made\n",
-			filepath.Join(m.dir, planFile):                                   plan,
-			filepath.Join(m.dir, vmDir, ".gitignore"):                        "*\n",
-			filepath.Join(m.dir, vmDir, m.name, homeDir, "note"):             "kept\n",
-			filepath.Join(m.dir, vmDir, m.name, projectDir, "etc", bothFile): "built by the project\n",
-			filepath.Join(m.dir, vmDir, baseDir, "etc", baseFile):            "",
-			filepath.Join(m.top, vmDir, m.name, homeDir, "note"):             "",
-			filepath.Join(m.top, vmDir, m.name, layerDir, "etc", bothFile):   "from the harness\n",
-			filepath.Join(m.top, vmDir, m.name, projectDir, "etc", bothFile): "from the project\n",
-			filepath.Join(m.top, vmDir, baseDir, "etc", baseFile):            "from the base\n",
-			filepath.Join(m.top, "made-in-machine"):                          "",
+			filepath.Join(m.dir, "made-in-machine"):                            "made\n",
+			filepath.Join(m.dir, planFile):                                     plan + "# changed\n",
+			filepath.Join(m.dir, dataDir, m.name, projectDir, "new"):           "",
+			filepath.Join(m.dir, dataDir, ".gitignore"):                        "*\n",
+			filepath.Join(m.dir, dataDir, m.name, homeDir, "note"):             "kept\n",
+			filepath.Join(m.dir, dataDir, m.name, projectDir, "etc", bothFile): "built by the project\n",
+			filepath.Join(m.dir, dataDir, baseDir, "etc", baseFile):            "",
+			filepath.Join(m.top, dataDir, m.name, homeDir, "note"):             "",
+			m.shared(m.name, layerDir, "etc", bothFile):                        "from the harness\n",
+			filepath.Join(m.top, dataDir, m.name, projectDir, "etc", bothFile): "from the project\n",
+			m.shared(baseDir, "etc", baseFile):                                 "from the base\n",
+			filepath.Join(m.top, "made-in-machine"):                            "",
 		} {
 			data, err := os.ReadFile(file)
 			if err != nil && !os.IsNotExist(err) {
@@ -641,7 +713,7 @@ func TestProject(t *testing.T) {
 				t.Errorf("on the host, %s holds %q, not %q", file, data, want)
 			}
 		}
-		if _, err := os.Stat(filepath.Join(m.dir, vmDir, m.name, projectDir, "etc", ".wh."+baseFile)); err != nil {
+		if _, err := os.Stat(filepath.Join(m.dir, dataDir, m.name, projectDir, "etc", ".wh."+baseFile)); err != nil {
 			t.Errorf("the project's layer has no mark for the file its build removed: %v", err)
 		}
 
@@ -668,12 +740,14 @@ func TestProject(t *testing.T) {
 // A project apart from hypercube's directory, whose lines are a Starlark
 // file: its build steps run in the project, each a shell of its own, and
 // build its layer over the schematic's; what else it says goes on the
-// schematic's machine; and the file is read-only there.
+// schematic's machine; and the file is read-only there, with what its
+// readonly names, which --edit leaves read-only.
 func TestProjectCubeBuild(t *testing.T) {
 	each(t, func(t *testing.T, top *machine) {
 		const src = `cube(
     env = {"PROJECT": "made"},
     plan = "allow read ./locked\n",
+    readonly = ["frozen", "absent"],
     build = [
         sh("cat work.txt > /etc/` + projectFile + `"),
         sh("sh ./setup.sh"),
@@ -684,6 +758,7 @@ func TestProjectCubeBuild(t *testing.T) {
 			projectCubeFile: src,
 			"setup.sh":      "echo built by the project > /etc/" + bothFile + "\n",
 			"locked/file":   "read-only\n",
+			"frozen/file":   "read-only\n",
 		})
 		if err := m.ready(); err == nil || !strings.Contains(err.Error(), "isn't built") {
 			t.Fatalf("with no layer built for the project, ready: %v", err)
@@ -704,12 +779,20 @@ func TestProjectCubeBuild(t *testing.T) {
 			{true, "cat locked/file"},
 			{false, "echo x > locked/new"},
 			{true, "cat " + projectCubeFile},
-			{false, "echo x >> " + projectCubeFile},
-			{false, "echo evil > new.star && mv new.star " + projectCubeFile},
-			{false, "echo 'run sh' > " + planFile},
-			{false, "echo 'run sh' > " + buildPlanFile},
+			{false, "echo '# changed' >> " + projectCubeFile},
+			{true, "cat frozen/file"},
+			{false, "echo x > frozen/new"},
+			{false, "rm frozen/file"},
+			{false, "mkdir absent"},
 		})
-		if got := hostFile(t, m, projectCubeFile); got != src {
+		m.edit = true
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			{true, "echo '# changed' >> " + projectCubeFile},
+			{false, "echo x > frozen/new"},
+			{false, "mkdir absent"},
+		})
+		m.edit = false
+		if got := hostFile(t, m, projectCubeFile); got != src+"# changed\n" {
 			t.Errorf("on the host, %s holds %q", projectCubeFile, got)
 		}
 
@@ -726,8 +809,8 @@ func TestProjectCubeBuild(t *testing.T) {
 }
 
 // A bare directory is a project too: its machine is the schematic's, on
-// that directory. The machine makes there no plan and no repository, which
-// would be the next machine's, or the host's git's, to obey.
+// that directory. The machine makes there no repository, which would be
+// the host's git's to obey, and can make the project's file of lines.
 func TestBareProject(t *testing.T) {
 	each(t, func(t *testing.T, top *machine) {
 		m := project(t, top, nil)
@@ -744,16 +827,17 @@ func TestBareProject(t *testing.T) {
 			{false, "cat /etc/" + projectFile},
 			{true, "echo kept > $HOME/note"},
 
-			{false, "echo 'netallow tcp!*!443' > " + planFile},
-			{false, "echo x > other && mv other " + planFile},
-			{false, "ln -s work.txt " + planFile},
-			{false, "echo 'run sh' > " + buildPlanFile},
-			{false, "mkdir " + buildPlanFile},
-			{false, "echo 'cube(run = [\"sh\"])' > " + projectCubeFile},
-			{false, "mkdir " + projectCubeFile},
 			{false, "mkdir .git"},
 			{false, "echo x > .git"},
-			{false, "echo x > " + vmDir + "/new"},
+			{true, "echo x > " + dataDir + "/new"},
+			// A file of the project's lines the machine makes is the next
+			// machine's, with --edit alone.
+			{false, "echo 'cube(env = {\"MADE\": \"here\"})' > " + projectCubeFile},
+			{false, "echo x > " + planFile},
+		})
+		m.edit = true
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			{true, "echo 'cube(env = {\"MADE\": \"here\"})' > " + projectCubeFile},
 		})
 		entries, err := os.ReadDir(m.dir)
 		if err != nil {
@@ -763,12 +847,13 @@ func TestBareProject(t *testing.T) {
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		if want := []string{vmDir, "made-in-machine", "other", "sub", "work.txt"}; !slices.Equal(names, want) {
+		if want := []string{dataDir, projectCubeFile, "made-in-machine", "sub", "work.txt"}; !slices.Equal(names, want) {
 			t.Errorf("after its machine, the project holds %q, not %q", names, want)
 		}
 		for file, want := range map[string]string{
-			filepath.Join(vmDir, ".gitignore"):            "*\n",
-			filepath.Join(vmDir, m.name, homeDir, "note"): "kept\n",
+			filepath.Join(dataDir, ".gitignore"):            "*\n",
+			filepath.Join(dataDir, m.name, homeDir, "note"): "kept\n",
+			filepath.Join(dataDir, "new"):                   "x\n",
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, the project's %s holds %q, not %q", file, got, want)
@@ -820,13 +905,13 @@ func TestClaude9(t *testing.T) {
 // credential passed.
 func TestClaude9Built(t *testing.T) {
 	t.Parallel()
-	if _, err := os.Stat(filepath.Join(vmDir, "claude9", stampFile)); err != nil {
+	if _, err := os.Stat(userShared("claude9", stampFile)); err != nil {
 		t.Skip("claude9 isn't built: bin/cube build claude9")
 	}
 	if _, err := net.LookupHost(claudeAPI); err != nil {
 		t.Skipf("the host doesn't resolve %s: %v", claudeAPI, err)
 	}
-	layer, err := filepath.Abs(filepath.Join(vmDir, "claude9", layerDir))
+	layer, err := filepath.Abs(userShared("claude9", layerDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -858,7 +943,7 @@ func TestBuilt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		real := &machine{top: wd, dir: wd, name: m.name}
+		real := &machine{top: wd, data: filepath.Dir(userShared()), dir: wd, name: m.name}
 		if err := real.ready(); err != nil {
 			t.Skip(err)
 		}
