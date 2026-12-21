@@ -44,6 +44,14 @@ netallow tcp!api.anthropic.com!443
 netallow tcp!claude.ai!443
 netallow tcp!platform.claude.com!443
 
+# No host, but a question: Claude Code looks a name up for the address
+# families the machine has, and musl finds those by connecting a UDP socket
+# to port 65535 of each loopback, which sends nothing. Refused, the lookup
+# fails before any query, and Claude Code reports ESERVFAIL. The loopback is
+# the host's, so these lines also let a program send to that port there.
+netallow udp!127.0.0.1!65535
+netallow udp!::1!65535
+
 # Limits. A timeout would end the whole machine, so there is none.
 memory 4G
 

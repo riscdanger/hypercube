@@ -58,6 +58,8 @@ If you are the agent a schematic's `AGENTS.plan` runs, this is where you are.
 - In a plan, a word that starts with `#` starts a comment: quote it, as in `tmp '#L:up'`.
 - A directory mounted in the Linux root, on `#L`, under a layer that takes the root's writes loses its own to that layer.
   Mount a home beside the root and `bind` it in, as claude9's plan does.
+- Under `netallow` lines, a name lookup that asks for the machine's own address families fails unless the plan allows `udp!127.0.0.1!65535` and `udp!::1!65535`: musl connects a UDP socket there to find them, and h9 refuses it.
+  Claude Code's lookups ask so, and it reports the failure as `ESERVFAIL`. BusyBox's and git's don't.
 - Read h9's `MANUAL.md` and `spec/sandbox.md` before changing a plan line or a flag, and check the result with `go run . print`.
 - The standard library only: nothing to fetch before `go run`.
 - h9's sandbox has had no security audit. This is a sample, not a place for code you don't trust.

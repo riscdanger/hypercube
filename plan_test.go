@@ -391,6 +391,9 @@ func TestPrint(t *testing.T) {
 	})
 }
 
+// claudeAPI is the host claude9's plan is for.
+const claudeAPI = "api.anthropic.com"
+
 // claude9's plan runs the claude of its layer, in the repository, with
 // /root as its home, and reaches Claude's API.
 func TestClaude9(t *testing.T) {
@@ -401,13 +404,62 @@ func TestClaude9(t *testing.T) {
 	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /root, updates off 1\n"; got != want {
 		t.Errorf("the plan's run line printed %q, not %q", got, want)
 	}
+	sh := func(script string) string { return guest(t, m, "sh", "-c", script) }
 
-	const api = "api.anthropic.com"
-	if _, err := net.LookupHost(api); err != nil {
-		t.Skipf("the host doesn't resolve %s: %v", api, err)
-	}
-	decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
-		{true, "nc -z -w 10 " + api + " 443"},
-		{false, "nc -z -w 10 " + api + " 80"},
+	// Claude Code looks a name up for the address families the machine
+	// has, and musl finds those by connecting a UDP socket to port 65535
+	// of each loopback. Refused, the lookup fails before any query. The
+	// plan allows that connect and no other to the loopback.
+	decide(t, sh, []check{
+		{true, "nc -u -w 1 127.0.0.1 65535 </dev/null"},
+		{true, "nc -u -w 1 ::1 65535 </dev/null"},
+		{false, "nc -u -w 1 127.0.0.1 65534 </dev/null"},
+		{false, "nc -u -w 1 ::1 65534 </dev/null"},
+		{false, "nc -z -w 1 127.0.0.1 65535"},
 	})
+
+	if _, err := net.LookupHost(claudeAPI); err != nil {
+		t.Skipf("the host doesn't resolve %s: %v", claudeAPI, err)
+	}
+	decide(t, sh, []check{
+		{true, "nc -z -w 10 " + claudeAPI + " 443"},
+		{false, "nc -z -w 10 " + claudeAPI + " 80"},
+	})
+}
+
+// The built claude9, when there is one: Claude Code itself, in its machine
+// on the layer the build made, gets an answer from Claude's API. Its key
+// here is none, so the answer is a refusal, and that is enough: a name
+// looked up as Claude Code looks one up, a connection made, and the
+// credential passed.
+func TestClaude9Built(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat(filepath.Join(vmDir, "claude9", stampFile)); err != nil {
+		t.Skip("claude9 isn't built: go run . build claude9")
+	}
+	if _, err := net.LookupHost(claudeAPI); err != nil {
+		t.Skipf("the host doesn't resolve %s: %v", claudeAPI, err)
+	}
+	layer, err := filepath.Abs(filepath.Join(vmDir, "claude9", layerDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := scratch(t, "claude9")
+	if err := os.Remove(m.vm(layerDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(layer, m.vm(layerDir)); err != nil {
+		t.Fatal(err)
+	}
+	m.env = func(name string) string {
+		if name == "ANTHROPIC_API_KEY" {
+			return "sk-ant-not-a-key"
+		}
+		return ""
+	}
+	// Claude Code tries again for minutes when it can't connect.
+	out := guest(t, m, "sh", "-c", "timeout 60 claude -p hi 2>&1; true")
+	if !strings.Contains(out, "Invalid API key") {
+		t.Errorf("Claude Code got no answer from %s about its key:\n%s", claudeAPI, out)
+	}
 }
