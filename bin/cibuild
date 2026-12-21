@@ -1,0 +1,46 @@
+#!/bin/bash
+#
+# Run all tests, without formatting.
+# $ cibuild
+#
+# Run tests for specific package
+# $ cibuild ./plans
+#
+# Run tests for specific functions in package
+# $ cibuild . -run TestPlanFiles
+
+go version
+
+if [ $# -eq 0 ] || [[ "$1" == -* ]]; then
+  IFS=$'\n' read -d '' -ra suite < <(go list ./...) || true
+else
+  suite=("$1")
+  shift
+fi
+
+echo
+lnt=0
+linterrors=$(staticcheck "${suite[@]}" 2>&1)
+if [ ${#linterrors} -gt 0 ]; then
+  echo "lint errors:"
+  echo "$linterrors"
+  echo
+  lnt=1
+fi
+
+echo "tests:"
+# removed -race flag due to linker LC_DYSYMTAB error.
+go test -count=1 "${suite[@]}" "$@" && rc=$? || rc=$?
+
+go vet -source "${suite[@]}" && vet=$? || vet=$?
+
+if [ "$rc" -ne "0" ]; then
+  exit "$rc"
+fi
+if [ "$vet" -ne "0" ]; then
+  exit "$vet"
+fi
+if [ "$lnt" -ne "0" ]; then
+  echo "lint failed, exiting"
+  exit "$lnt"
+fi

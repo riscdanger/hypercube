@@ -1,4 +1,4 @@
-// Command hypercube builds and runs h9 machines for coding harnesses, one
+// Package hypercube builds and runs h9 machines for coding harnesses, one
 // machine to a harness, on the project it is run in.
 //
 // A schematic, a directory of schematics/, is a harness's machine as h9
@@ -6,58 +6,29 @@
 // the files it reaches, its network, and what it runs, and build.plan is
 // the machine that installs the harness in a layer of that root.
 //
-// A project is the directory this program is run in, the one a machine
+// A project is the directory the program is run in, the one a machine
 // works on. Its own AGENTS.plan, when it has one, is lines on top of the
 // schematic's, and its build.plan builds a layer of its own on the
-// harness's. This program builds the roots (build.go), puts the plans
-// together (package plans), and starts h9 on them.
-package main
+// harness's. This package builds the roots (build.go), puts the plans
+// together (package plans), and starts h9 on them. Its Command is the
+// program, cmd/hypercube.
+package hypercube
 
 import (
 	"cmp"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"autonaut.tools/hypercube/plans"
 )
-
-const usage = `usage: hypercube <command> <schematic>
-
-  build [-f] <schematic>   build the machine's Linux root: Alpine, the layer
-                           the schematic's build.plan installs the harness
-                           in, and the layer this directory's build.plan
-                           makes, when it has one; -f builds the layers
-                           again
-  run <schematic> [program args...]
-                           start the schematic's machine on this directory;
-                           a program here replaces the plan's run line
-  print [-l] [-b|-p] <schematic>
-                           print the machine's plan in full, and what h9
-                           builds from it; -l its lines as h9 gets them,
-                           under the file each is from; -b the plan that
-                           builds the harness's layer; -p the one that
-                           builds this directory's
-
-hypercube is "go run ." in its own directory, or anywhere the program that
-"go build" makes there. Under a schematic's name, as a link to that program
-named claude9 is, it is "run" for that schematic.
-
-A schematic is a directory of schematics/, such as claude9. The project is
-the working directory: its AGENTS.plan adds lines to the schematic's.
-h9 is $H9, else h9 on $PATH. hypercube's directory is $HYPERCUBE, else the one
-the program is in, else the working directory or one above it.
-`
 
 const (
 	schematicsDir   = "schematics"
@@ -79,91 +50,6 @@ const (
 	// added is what a line of a plan is from when no file holds it.
 	added = "hypercube"
 )
-
-func main() {
-	err := cli(os.Args[0], os.Args[1:])
-	// A machine's exit status is this program's, and h9 has said why.
-	if exit, ok := err.(*exec.ExitError); ok {
-		os.Exit(exit.ExitCode())
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "hypercube:", err)
-		os.Exit(1)
-	}
-}
-
-// cli runs the program, named self, on its arguments.
-func cli(self string, args []string) error {
-	top, topErr := topDir()
-	// Under a schematic's name it runs that schematic's machine.
-	if name := filepath.Base(self); topErr == nil && checkSchematic(top, name) == nil {
-		args = append([]string{"run", name}, args...)
-	}
-	if len(args) == 0 {
-		return errors.New("no command\n\n" + usage)
-	}
-	command, args := args[0], args[1:]
-	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	var force bool
-	var show printed
-	switch command {
-	case "build":
-		flags.BoolVar(&force, "f", false, "build the layers again")
-	case "print":
-		flags.BoolVar(&show.layers, "l", false, "print the lines h9 gets")
-		flags.BoolVar(&show.harnessBuild, "b", false, "print the plan that builds the harness's layer")
-		flags.BoolVar(&show.projectBuild, "p", false, "print the plan that builds the project's layer")
-	case "run":
-		// What follows the schematic is the program's, flags and all.
-	default:
-		return fmt.Errorf("unknown command %q\n\n%s", command, usage)
-	}
-	if command != "run" {
-		if err := flags.Parse(args); err != nil {
-			return fmt.Errorf("%s: %w\n\n%s", command, err, usage)
-		}
-		args = flags.Args()
-	}
-	if len(args) == 0 {
-		return fmt.Errorf("%s: no schematic\n\n%s", command, usage)
-	}
-	if command != "run" && len(args) > 1 {
-		return fmt.Errorf("%s takes one schematic, not %q\n\n%s", command, args, usage)
-	}
-	if show.harnessBuild && show.projectBuild {
-		return fmt.Errorf("print takes -b or -p, not both\n\n%s", usage)
-	}
-	h9, err := h9Binary()
-	if err != nil {
-		return err
-	}
-	if topErr != nil {
-		return topErr
-	}
-	if err := checkSchematic(top, args[0]); err != nil {
-		return err
-	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	m := &machine{h9: h9, top: top, dir: dir, name: args[0], env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
-	switch command {
-	case "build":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return m.build(ctx, force)
-	case "run":
-		// The terminal sends an interrupt to this program as well as to
-		// h9, and it is h9's to act on. Notify, not Ignore: a child
-		// inherits an ignored signal as ignored.
-		signal.Notify(make(chan os.Signal, 1), os.Interrupt, syscall.SIGQUIT)
-		return m.run(context.Background(), args[1:]...)
-	default:
-		return m.print(context.Background(), show)
-	}
-}
 
 // h9Binary returns the h9 to run: $H9, else h9 on $PATH.
 func h9Binary() (string, error) {

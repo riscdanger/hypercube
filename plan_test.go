@@ -1,4 +1,4 @@
-package main
+package hypercube
 
 // What each schematic's plans allow and refuse, checked in real h9
 // machines: on a scratch copy of this repository, which is a project with
@@ -73,7 +73,7 @@ func scratch(t *testing.T, name string) *machine {
 	}
 	linux := cmp.Or(os.Getenv("H9_LINUX"), filepath.Join(vmDir, baseDir))
 	if _, err := os.Lstat(filepath.Join(linux, "bin", "sh")); err != nil {
-		t.Skipf("no Linux root (%v): set $H9_LINUX to an unpacked one, or go run . build %s", err, name)
+		t.Skipf("no Linux root (%v): set $H9_LINUX to an unpacked one, or bin/run hypercube build %s", err, name)
 	}
 	// h9 checks a path with its links resolved, and macOS's temporary
 	// directory is behind one.
@@ -752,7 +752,7 @@ func TestClaude9(t *testing.T) {
 func TestClaude9Built(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat(filepath.Join(vmDir, "claude9", stampFile)); err != nil {
-		t.Skip("claude9 isn't built: go run . build claude9")
+		t.Skip("claude9 isn't built: bin/run hypercube build claude9")
 	}
 	if _, err := net.LookupHost(claudeAPI); err != nil {
 		t.Skipf("the host doesn't resolve %s: %v", claudeAPI, err)
@@ -814,5 +814,10 @@ func TestBuilt(t *testing.T) {
 		if got := guest(t, m, "go", "env", "GOTOOLCHAIN", "GOPROXY"); got != "local\noff\n" {
 			t.Errorf("in the machine, Go's toolchain and proxy are %q, not the project's plan's", got)
 		}
+		// With no proxy to ask, this fails on a module the layer lacks.
+		for _, file := range []string{"go.mod", "go.sum"} {
+			writeFile(t, filepath.Join(m.dir, file), repoFile(t, file), 0o644)
+		}
+		guest(t, m, "go", "mod", "download")
 	})
 }

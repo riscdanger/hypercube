@@ -1,7 +1,7 @@
 # build.plan: the h9 machine that builds claude9's layer of the Linux root.
-# `go run . build claude9` runs it on an empty .vm/claude9/layer.
+# `bin/run hypercube build claude9` runs it on an empty .vm/claude9/layer.
 #
-#   go run . print -b claude9     this plan in full
+#   bin/run hypercube print -b claude9     this plan in full
 #
 # h9 resolves relative paths from the directory it runs in: for this plan
 # hypercube's own, two above this file.

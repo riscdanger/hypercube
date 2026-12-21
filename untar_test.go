@@ -1,4 +1,4 @@
-package main
+package hypercube
 
 import (
 	"archive/tar"

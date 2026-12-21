@@ -3,9 +3,9 @@
 # schematics/<harness>/AGENTS.plan, and a line a plan has one of, such as
 # memory or run, would replace the harness's.
 #
-#   go run . build claude9      builds, last, the layer build.plan makes
-#   go run . print -l claude9   every line of the machine, under the file
-#                               it is from
+#   bin/run hypercube build claude9      builds, last, the layer build.plan makes
+#   bin/run hypercube print -l claude9   every line of the machine, under the file
+#                                        it is from
 #
 # Paths are from this directory, the project.
 
@@ -16,7 +16,8 @@ allow read ./schematics
 allow read ./build.sh
 
 # Go, which build.plan installs, is the toolchain to use, and fetches no
-# other and no module: the machine reaches no proxy, and this module needs
-# nothing but the standard library.
+# other and no module: the machine reaches no proxy. The modules go.mod
+# names are in the layer, where build.sh downloads them.
 env GOTOOLCHAIN=local
 env GOPROXY=off
+env GOMODCACHE=/usr/local/gomod

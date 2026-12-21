@@ -1,4 +1,4 @@
-package main
+package hypercube
 
 import (
 	"context"
@@ -278,7 +278,8 @@ deny read ./.vm/other9
 
 // The program on its arguments, with a stand-in for h9: the project is the
 // working directory, hypercube's directory is $HYPERCUBE, and under a
-// schematic's name the program runs that schematic's machine.
+// schematic's name the program runs that schematic's machine. What follows
+// the schematic is the machine's, a flag the program has too among it.
 func TestCli(t *testing.T) {
 	dir := top(t, "x9", "dir ./.vm/alpine:#L:ro\nrun sh\n", "")
 	project, err := filepath.EvalSymlinks(t.TempDir())
@@ -295,22 +296,32 @@ func TestCli(t *testing.T) {
 	t.Setenv("COLORTERM", "")
 	t.Chdir(project)
 
-	if err := cli("hypercube", nil); err == nil || !strings.Contains(err.Error(), "usage:") {
-		t.Errorf("with no command: %v", err)
+	cli := func(self string, args []string) error { return Command(self, args).Execute() }
+	for _, args := range [][]string{
+		{"start", "x9"},
+		{"build"},
+		{"run"},
+		{"print", "x9", "y9"},
+		{"print", "-b", "-p", "x9"},
+		{"run", "-f", "x9"},
+	} {
+		if err := cli("hypercube", args); err == nil {
+			t.Errorf("hypercube %q: no error", args)
+		}
 	}
 	if err := cli("hypercube", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "hypercube build x9") {
 		t.Errorf("a schematic that isn't built: %v", err)
 	}
 	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
-	want := "in " + project + "\narguments: --plan /dev/fd/3 -- sh -c true\n" +
+	want := "in " + project + "\narguments: --plan /dev/fd/3 -- sh -c true --help\n" +
 		"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.vm/alpine:#L:ro'\nrun sh\n\n" +
 		"# hypercube\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
 	for _, c := range []struct {
 		self string
 		args []string
 	}{
-		{"hypercube", []string{"run", "x9", "sh", "-c", "true"}},
-		{"/usr/local/bin/x9", []string{"sh", "-c", "true"}},
+		{"hypercube", []string{"run", "x9", "sh", "-c", "true", "--help"}},
+		{"/usr/local/bin/x9", []string{"sh", "-c", "true", "--help"}},
 	} {
 		os.Remove(record)
 		if err := cli(c.self, c.args); err != nil {

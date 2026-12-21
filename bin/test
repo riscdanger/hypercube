@@ -1,0 +1,14 @@
+#!/bin/bash
+#
+# Format, then run every test, staticcheck and vet.
+# $ test
+#
+# Run tests for a specific package
+# $ test ./plans
+#
+# Run tests for specific functions in a package
+# $ test . -run TestPlanFiles -v
+
+bin/fmt
+
+bin/cibuild "$@"

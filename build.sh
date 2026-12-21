@@ -1,6 +1,6 @@
-# build.sh: installs Go in hypercube's layer of a harness's root. build.plan
-# runs it, as root in Alpine, where every write to the root lands in the
-# layer.
+# build.sh: installs Go, and the modules go.mod names, in hypercube's layer
+# of a harness's root. build.plan runs it, as root in Alpine, where every
+# write to the root lands in the layer.
 #
 # Go comes from its own archive, so it is the version go.mod names, and is
 # checked against the hash Go publishes: https://go.dev/dl/
@@ -25,3 +25,9 @@ ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/bin/
 
 # The build fails here if Go doesn't run in this machine.
 go version
+
+# The modules, each checked against go.sum, where AGENTS.plan's GOMODCACHE
+# has Go look for them. -modcacherw: Go makes the cache's directories
+# read-only, and hypercube couldn't remove the layer to build it again.
+GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org GOFLAGS=-modcacherw \
+	GOMODCACHE=/usr/local/gomod go mod download

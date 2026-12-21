@@ -12,7 +12,7 @@ wget -q -O "/tmp/$key" "https://downloads.claude.ai/keys/$key"
 echo "395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6  /tmp/$key" | sha256sum -c -
 mv "/tmp/$key" "/etc/apk/keys/$key"
 
-# The stable channel. `go run . build -f claude9` installs its newest.
+# The stable channel. `bin/run hypercube build -f claude9` installs its newest.
 echo https://downloads.claude.ai/claude-code/apk/stable >> /etc/apk/repositories
 
 # bash is the shell Claude Code runs its commands in, and git what it reads

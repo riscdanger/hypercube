@@ -2,11 +2,11 @@
 # doesn't name, the machine doesn't reach, but for what the project it works
 # on names in an AGENTS.plan of its own, whose lines go on top of these.
 #
-#   go run . build claude9      build the Linux root below, in .vm/
-#   go run . run claude9        start the machine on the working directory
-#   go run . print claude9      the machine's plan in full, the project's
-#                               lines with these, and what h9 builds from it
-#   go run . print -l claude9   its lines, under the file each is from
+#   bin/run hypercube build claude9      build the Linux root below, in .vm/
+#   bin/run hypercube run claude9        start the machine on the working directory
+#   bin/run hypercube print claude9      the machine's plan in full, the project's
+#                                        lines with these, and what h9 builds from it
+#   bin/run hypercube print -l claude9   its lines, under the file each is from
 #
 # h9 resolves relative paths from the directory it runs in: the project,
 # which is the directory hypercube is run in.

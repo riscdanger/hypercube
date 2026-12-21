@@ -1,0 +1,7 @@
+#!/bin/bash
+#
+# $ run hypercube print -l claude9
+
+cmd=$1
+shift
+go run "./cmd/$cmd" "$@"

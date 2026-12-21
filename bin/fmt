@@ -1,0 +1,8 @@
+#!/bin/bash
+#
+# Tidies go.mod and formats code. The paths are named, since .vm/ holds
+# the sources of Go and of modules once this project's layer is built.
+
+set -x
+go mod tidy
+goimports -w -l ./*.go cmd plans
