@@ -1,0 +1,22 @@
+# AGENTS.plan: what viber9, as a project, adds to the machine of a harness
+# that works on it. These lines go on top of the harness's own plan,
+# schematics/<harness>/AGENTS.plan, and a line a plan has one of, such as
+# memory or run, would replace the harness's.
+#
+#   go run . build claude9      builds, last, the layer build.plan makes
+#   go run . print -l claude9   every line of the machine, under the file
+#                               it is from
+#
+# Paths are from this directory, the project.
+
+# Read-only: what would change a machine, the schematics, and what
+# build.plan runs. viber9 keeps this file and build.plan read-only itself,
+# in any project.
+allow read ./schematics
+allow read ./build.sh
+
+# Go, which build.plan installs, is the toolchain to use, and fetches no
+# other and no module: the machine reaches no proxy, and this module needs
+# nothing but the standard library.
+env GOTOOLCHAIN=local
+env GOPROXY=off

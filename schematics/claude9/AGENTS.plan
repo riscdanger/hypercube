@@ -1,39 +1,46 @@
 # AGENTS.plan: claude9, the h9 machine Claude Code runs in. What this file
-# doesn't name, the machine doesn't reach.
+# doesn't name, the machine doesn't reach, but for what the project it works
+# on names in an AGENTS.plan of its own, whose lines go on top of these.
 #
-#   go run . build claude9     build the Linux root below, in .vm/
-#   go run . run claude9       start the machine: h9 --plan on this file
-#   go run . print claude9     this plan in full, and what h9 builds from it
+#   go run . build claude9      build the Linux root below, in .vm/
+#   go run . run claude9        start the machine on the working directory
+#   go run . print claude9      the machine's plan in full, the project's
+#                               lines with these, and what h9 builds from it
+#   go run . print -l claude9   its lines, under the file each is from
 #
-# h9 resolves relative paths from the directory it runs in: the top of the
-# repository, two above this file.
+# h9 resolves relative paths from the directory it runs in: the project,
+# which is the directory viber9 is run in.
 # A word that starts with # starts a comment, so '#L:up' is quoted.
 
 # The Linux root, #L: Alpine, then the layer build.plan installs Claude Code
 # in, both read-only, then a layer in memory that takes every write to the
-# root and ends with the machine.
+# root and ends with the machine. The two are in viber9's own .vm/, for
+# every project, and viber9 names them there. Over them it mounts the
+# project's layer, when the project has a build.plan to make one.
 dir ./.vm/alpine:#L:ro
 dir ./.vm/claude9/layer:#L:ro
 tmp '#L:up'
 
-# /root, Claude's home, on the host: its login, settings, and sessions
-# outlive the machine. It is mounted beside the Linux root and bound over
-# /root: mounted in the root, its writes too would go to the layer in memory.
+# /root, Claude's home, on the host, in the project's .vm/: its login,
+# settings, and sessions outlive the machine. It is mounted beside the
+# Linux root and bound over /root: mounted in the root, its writes too
+# would go to the layer in memory.
 dir ./.vm/claude9/home:/mnt/home:rw
 bind /mnt/home:#L/root:c
 
-# The files to work with: this repository, at /mnt/term/cwd.
+# The files to work with: the project, at /mnt/term/cwd.
 cwd . rw
 
-# Read-only in it: what would change a machine, the schematics and the roots
-# built from them, and what git on the host runs or obeys.
-allow read ./schematics
+# Read-only in it: what the machine keeps there, its home and the project's
+# layer. viber9 adds a rule for what else would change a machine, the
+# project's AGENTS.plan and build.plan, and for what git on the host runs
+# or obeys, .git/hooks and .git/config: read-only where there is one, and
+# not to be made where there is none. A line here can't say it: h9 refuses
+# a rule that allows a path that isn't there.
 allow read ./.vm
-allow read ./.git/hooks
-allow read ./.git/config
 
-# Hidden from it, whether or not it exists. `go run . run` hides more: what
-# .vm/ holds of every other schematic.
+# Hidden from it, whether or not it exists. viber9 hides more: what .vm/
+# holds of every other schematic.
 deny read ./.env
 
 # The network: outbound only, to Claude's API and sign-in. Any other name
@@ -55,9 +62,9 @@ netallow udp!::1!65535
 # Limits. A timeout would end the whole machine, so there is none.
 memory 4G
 
-# The environment: only these lines, since h9 imports nothing from the
-# host. `go run . run` adds the terminal's TERM and the variables the
-# credentials file names.
+# The environment: only these lines and the project's, since h9 imports
+# nothing from the host. viber9 adds the terminal's TERM and the variables
+# the credentials file names.
 env TERM=xterm-256color
 env LANG=C.UTF-8
 env TMPDIR=/tmp

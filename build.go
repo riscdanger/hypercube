@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"viber9/plans"
 )
 
 // The Linux root every schematic's plans start from: Alpine's minirootfs,
@@ -34,20 +36,23 @@ var (
 // maxRoot bounds what fetch reads. The minirootfs is 4 MB.
 const maxRoot = 64 << 20
 
-// build builds the schematic's Linux root in vmDir: the Alpine base, when
-// there is none yet, and then the schematic's layer.
+// build builds the machine's Linux root: the Alpine base, when there is
+// none yet, the schematic's layer, and the project's.
 func (m *machine) build(ctx context.Context, force bool) error {
 	if err := m.buildBase(ctx); err != nil {
 		return fmt.Errorf("the Alpine root: %w", err)
 	}
-	return m.buildLayer(ctx, force)
+	if err := m.buildLayer(ctx, force); err != nil {
+		return err
+	}
+	return m.buildProject(ctx, force)
 }
 
 // buildBase makes baseDir, the root every schematic shares, from Alpine's
 // minirootfs for the host's architecture. It is unpacked beside baseDir
 // and renamed, so a baseDir is always a whole one.
 func (m *machine) buildBase(ctx context.Context) error {
-	root := filepath.Join(m.dir, vmDir, baseDir)
+	root := m.shared(baseDir)
 	if _, err := os.Stat(root); err == nil {
 		return nil
 	}
@@ -108,35 +113,134 @@ func fetch(ctx context.Context, url, sum string) ([]byte, error) {
 // one. stampFile is made when a build ends well, and a layer without it is
 // built from nothing.
 func (m *machine) buildLayer(ctx context.Context, force bool) error {
-	stamp := m.vm(stampFile)
+	stamp, layer := m.shared(m.name, stampFile), m.shared(m.name, layerDir)
 	if _, err := os.Stat(stamp); err == nil && !force {
 		fmt.Fprintf(m.stderr, "viber9: %s is built: build -f builds its layer again\n", m.name)
 		return nil
 	}
-	if err := os.Remove(stamp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := empty(stamp, layer); err != nil {
 		return err
-	}
-	if err := os.RemoveAll(m.vm(layerDir)); err != nil {
-		return err
-	}
-	// The home too: AGENTS.plan mounts it, and it is kept across builds.
-	for _, dir := range []string{m.vm(layerDir), m.vm(homeDir)} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
 	}
 	if err := m.buildCommand(ctx).Run(); err != nil {
 		return err
 	}
-	return os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
+	// To the nanosecond: a project's layer is built on this one, and no
+	// other.
+	return os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), 0o644)
+}
+
+// empty removes a layer's stamp, and then makes the layer an empty
+// directory.
+func empty(stamp, layer string) error {
+	if err := os.Remove(stamp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.RemoveAll(layer); err != nil {
+		return err
+	}
+	return os.MkdirAll(layer, 0o755)
 }
 
 // buildCommand returns h9 on the schematic's build.plan, running prog in
-// place of the plan's run line when there is one.
+// place of the plan's run line when there is one. It runs in viber9's
+// directory, which the plan's paths are from.
 func (m *machine) buildCommand(ctx context.Context, prog ...string) *exec.Cmd {
-	args := []string{"--plan", m.file(buildPlanFile)}
-	if len(prog) > 0 {
-		args = append(append(args, "--"), prog...)
+	args := []string{"--plan", filepath.Join(schematicsDir, m.name, buildPlanFile)}
+	return m.h9Command(ctx, m.top, append(args, program(prog)...)...)
+}
+
+// alpinePackages is where a machine that builds a layer gets Alpine's
+// packages.
+const alpinePackages = "tcp!dl-cdn.alpinelinux.org!443"
+
+// projectPlan returns the plan of the machine that builds the project's
+// layer. Its root is the harness's, read-only, under the project's layer,
+// which takes the build's writes. The project is its working directory,
+// read-only, and its network is Alpine's packages. The lines of the
+// project's build.plan are added: a run line, and what else the build
+// needs.
+func (m *machine) projectPlan() (plans.Builder, error) {
+	own, err := readPlan(filepath.Join(m.dir, buildPlanFile), buildPlanFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return own, fmt.Errorf("%s has no %s: nothing builds a layer for it", filepath.Base(m.dir), buildPlanFile)
 	}
-	return m.h9Command(ctx, args...)
+	if err != nil {
+		return own, err
+	}
+	if strings.Contains(m.top, ":") {
+		return own, fmt.Errorf("viber9 is in %s, and a plan's dir line can't name a path with a ':'", m.top)
+	}
+	return m.hidden(plans.New().From(added).
+		Dir(m.shared(baseDir), "#L", plans.RO).
+		Dir(m.shared(m.name, layerDir), "#L", plans.RO).
+		Dir(m.kept(projectDir), "#L", plans.Up).
+		Cwd(".", plans.RO).
+		DenyRead("./.env", m.kept(homeDir)).
+		Net("outbound").
+		NetAllow(alpinePackages).
+		Memory("2G").
+		Timeout("30m").
+		Env("HOME", "/tmp").
+		Layer(own).From(added))
+}
+
+// projectWants returns what the stamp of the project's layer holds when
+// the layer is the one to run on: the project's build.plan, by its hash,
+// and the build of the harness's layer it sits on. It is "" for a project
+// with no build.plan, which has no layer.
+func (m *machine) projectWants() (string, error) {
+	plan, err := os.ReadFile(filepath.Join(m.dir, buildPlanFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	harness, err := os.ReadFile(m.shared(m.name, stampFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return fmt.Sprintf("%s %x on %s of %s\n", buildPlanFile, sha256.Sum256(plan), m.name, strings.TrimSpace(string(harness))), nil
+}
+
+// buildProject builds the project's layer, when the project has a
+// build.plan: projectPlan, run on an empty projectDir. It builds again
+// when the build.plan has changed, when the harness's layer has been
+// built again, or under force. What the build.plan runs is not looked at:
+// after a change to a script of its, force.
+func (m *machine) buildProject(ctx context.Context, force bool) error {
+	wants, err := m.projectWants()
+	if err != nil || wants == "" {
+		return err
+	}
+	project, stamp := filepath.Base(m.dir), m.vm(projectStamp)
+	if got, err := os.ReadFile(stamp); err == nil && string(got) == wants && !force {
+		fmt.Fprintf(m.stderr, "viber9: %s's layer on %s is built: build -f builds it again\n", project, m.name)
+		return nil
+	}
+	if err := m.prepare(); err != nil {
+		return err
+	}
+	if err := empty(stamp, m.vm(projectDir)); err != nil {
+		return err
+	}
+	fmt.Fprintf(m.stderr, "viber9: building %s's layer on %s\n", project, m.name)
+	cmd, err := m.projectCommand(ctx)
+	if err != nil {
+		return err
+	}
+	if err := finish(cmd); err != nil {
+		return err
+	}
+	return os.WriteFile(stamp, []byte(wants), 0o644)
+}
+
+// projectCommand returns h9 on projectPlan, running prog in place of the
+// build.plan's run line when there is one.
+func (m *machine) projectCommand(ctx context.Context, prog ...string) (*exec.Cmd, error) {
+	p, err := m.projectPlan()
+	if err != nil {
+		return nil, err
+	}
+	return m.planned(ctx, p, program(prog)...)
 }

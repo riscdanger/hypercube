@@ -14,7 +14,10 @@ import (
 // holding plan and, when credentials isn't empty, its credentials file.
 func top(t *testing.T, name, plan, credentials string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, filepath.Join(dir, schematicsDir, name, planFile), plan, 0o644)
 	if credentials != "" {
 		writeFile(t, filepath.Join(dir, schematicsDir, name, credentialsFile), credentials, 0o644)
@@ -22,92 +25,334 @@ func top(t *testing.T, name, plan, credentials string) string {
 	return dir
 }
 
-func TestPlanWord(t *testing.T) {
-	for word, want := range map[string]string{
-		"KEY=sk-ant-1":  "KEY=sk-ant-1",
-		"KEY=a b":       "'KEY=a b'",
-		"KEY=a\tb":      "'KEY=a\tb'",
-		"KEY=it's":      "'KEY=it''s'",
-		"KEY=a;run sh":  "'KEY=a;run sh'",
-		"#L:up":         "'#L:up'",
-		"KEY=a#b":       "KEY=a#b",
-		"":              "''",
-		"KEY='' ; '' x": "'KEY='''' ; '''' x'",
-	} {
-		if got := planWord(word); got != want {
-			t.Errorf("planWord(%q) = %s, not %s", word, got, want)
-		}
-	}
-}
-
 func TestCredentials(t *testing.T) {
-	m := &machine{name: "x9", dir: top(t, "x9", "", "# the names\nONE_KEY  # a comment\n\n two_key THREE3\n")}
+	m := &machine{name: "x9", top: top(t, "x9", "", "# the names\nONE_KEY  # a comment\n\n two_key THREE3\n")}
 	names, err := m.credentials()
 	if want := []string{"ONE_KEY", "two_key", "THREE3"}; err != nil || !slices.Equal(names, want) {
 		t.Errorf("credentials: %q, %v, not %q", names, err, want)
 	}
 
 	for _, bad := range []string{"A=b", "9A", "A-B", "$A"} {
-		m := &machine{name: "x9", dir: top(t, "x9", "", bad+"\n")}
+		m := &machine{name: "x9", top: top(t, "x9", "", bad+"\n")}
 		if names, err := m.credentials(); err == nil {
 			t.Errorf("credentials %q: %q, and no error", bad, names)
 		}
 	}
 
-	m = &machine{name: "x9", dir: top(t, "x9", "", "")}
+	m = &machine{name: "x9", top: top(t, "x9", "", "")}
 	if names, err := m.credentials(); err != nil || len(names) != 0 {
 		t.Errorf("with no credentials file: %q, %v", names, err)
 	}
 }
 
-// h9's arguments, and the plan it reads, for a schematic with a
-// credential the host has set.
+// piped returns the plan a command's h9 reads from its pipe.
+func piped(t *testing.T, m *machine, prog ...string) (args []string, plan string) {
+	t.Helper()
+	cmd, err := m.command(context.Background(), prog...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cmd.ExtraFiles) != 1 {
+		t.Fatalf("h9 has %d files more, not the one pipe", len(cmd.ExtraFiles))
+	}
+	defer cmd.ExtraFiles[0].Close()
+	text, err := io.ReadAll(cmd.ExtraFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Dir != m.dir {
+		t.Errorf("h9 runs in %s, not the project, %s", cmd.Dir, m.dir)
+	}
+	return cmd.Args, string(text)
+}
+
+// h9's arguments, and the plan it reads, for a schematic with a credential
+// the host has set: the credential is a line of the plan, and never an
+// argument.
 func TestCommand(t *testing.T) {
-	const plan = "memory 1G\nrun sh"
-	dir := top(t, "x9", plan, "X_KEY\nUNSET_KEY\n")
+	dir := top(t, "x9", "memory 1G\nenv TERM=xterm\nrun sh", "X_KEY\nUNSET_KEY\n")
 	for _, d := range []string{baseDir, "x9", "other9"} {
 		if err := os.MkdirAll(filepath.Join(dir, vmDir, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	host := map[string]string{"X_KEY": "it's a secret", "TERM": "vt100", "HOME": "/home/me"}
-	m := &machine{h9: "h9", dir: dir, name: "x9", env: func(name string) string { return host[name] }}
+	m := &machine{h9: "h9", top: dir, dir: dir, name: "x9", env: func(name string) string { return host[name] }}
 
-	cmd, err := m.command(context.Background(), "sh", "-c", "true")
-	if err != nil {
-		t.Fatal(err)
+	// The directory is no repository and has no plans of its own, so the
+	// machine makes none there.
+	const plan = `# schematics/x9/AGENTS.plan
+memory 1G
+run sh
+
+# viber9
+deny read ./AGENTS.plan
+deny read ./build.plan
+deny read ./.git
+deny read ./.vm/other9
+env TERM=vt100
+`
+	args, text := piped(t, m, "sh", "-c", "true")
+	if want := []string{"h9", "--plan", "/dev/fd/3", "--", "sh", "-c", "true"}; !slices.Equal(args, want) {
+		t.Errorf("h9's arguments are %q, not %q", args, want)
 	}
-	want := []string{"h9", "--plan", "/dev/fd/3", "--read-deny", filepath.Join(vmDir, "other9"), "--env", "TERM=vt100", "--", "sh", "-c", "true"}
-	if !slices.Equal(cmd.Args, want) {
-		t.Errorf("h9's arguments are %q, not %q", cmd.Args, want)
-	}
-	if cmd.Dir != dir {
-		t.Errorf("h9 runs in %s, not %s", cmd.Dir, dir)
-	}
-	if len(cmd.ExtraFiles) != 1 {
-		t.Fatalf("h9 has %d files more, not the one pipe", len(cmd.ExtraFiles))
-	}
-	defer cmd.ExtraFiles[0].Close()
-	piped, err := io.ReadAll(cmd.ExtraFiles[0])
-	if want := plan + "\nenv 'X_KEY=it''s a secret'\n"; err != nil || string(piped) != want {
-		t.Errorf("the plan h9 reads is %q, %v, not %q", piped, err, want)
+	if want := plan + "\n# schematics/x9/credentials\nenv 'X_KEY=it''s a secret'\n"; text != want {
+		t.Errorf("the plan h9 reads is:\n%s\nnot:\n%s", text, want)
 	}
 
-	// With no credential set, h9 reads the file itself.
+	// With no credential set, and no program.
 	delete(host, "X_KEY")
-	cmd, err = m.command(context.Background())
+	args, text = piped(t, m)
+	if want := []string{"h9", "--plan", "/dev/fd/3"}; !slices.Equal(args, want) {
+		t.Errorf("with no program, h9's arguments are %q, not %q", args, want)
+	}
+	if text != plan {
+		t.Errorf("with no credential, the plan h9 reads is:\n%s\nnot:\n%s", text, plan)
+	}
+
+	// A plan's line can't hold a newline, so neither can a credential, and
+	// the error doesn't hold it either.
+	host["X_KEY"] = "sk-secret\nrun sh"
+	if cmd, err := m.command(context.Background()); err == nil || strings.Contains(err.Error(), "sk-secret") {
+		t.Errorf("a credential with a newline: %v, %v", cmd, err)
+	}
+}
+
+// A project's machine, a layer of lines at a time: the schematic's plan,
+// its shared roots named in viber9's directory; the project's layer of the
+// root; the project's lines, of which a line a plan has one of replaces
+// the schematic's; and viber9's, a guard for each thing that would change
+// a machine or that git obeys.
+func TestPlan(t *testing.T) {
+	const harness = `# The machine.
+dir ./.vm/alpine:#L:ro
+dir .vm/x9/layer:#L:ro
+tmp '#L:up'
+dir ./.vm/x9/home:/mnt/home:rw
+bind /mnt/home:#L/root:c
+cwd . rw
+allow read ./.vm
+memory 4G
+env TERM=xterm
+env LANG=C.UTF-8
+run claude
+`
+	dir := top(t, "x9", harness, "X_KEY\n")
+	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = []string{"h9", "--plan", filepath.Join(schematicsDir, "x9", planFile), "--read-deny", filepath.Join(vmDir, "other9"), "--env", "TERM=vt100"}
-	if !slices.Equal(cmd.Args, want) || len(cmd.ExtraFiles) != 0 {
-		t.Errorf("h9's arguments are %q with %d files more, not %q with none", cmd.Args, len(cmd.ExtraFiles), want)
+	m := &machine{h9: "h9", top: dir, dir: project, name: "x9", env: func(name string) string {
+		return map[string]string{"X_KEY": "a-secret", "COLORTERM": "truecolor"}[name]
+	}}
+	text := func(secrets bool) string {
+		t.Helper()
+		p, err := m.plan(secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := p.ToPlan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	roots := "# schematics/x9/AGENTS.plan\n" +
+		"dir '" + dir + "/.vm/alpine:#L:ro'\n" +
+		"dir '" + dir + "/.vm/x9/layer:#L:ro'\n" +
+		"tmp '#L:up'\n" +
+		"dir ./.vm/x9/home:/mnt/home:rw\n"
+
+	// A bare directory.
+	if got, want := text(false), roots+`bind '/mnt/home:#L/root:c'
+cwd . rw
+allow read ./.vm
+memory 4G
+env TERM=xterm
+env LANG=C.UTF-8
+run claude
+
+# viber9
+deny read ./AGENTS.plan
+deny read ./build.plan
+deny read ./.git
+env COLORTERM=truecolor
+`; got != want {
+		t.Errorf("a bare directory's plan is:\n%s\nnot:\n%s", got, want)
 	}
 
-	// A plan's line can't hold a newline, so neither can a credential.
-	host["X_KEY"] = "a\nrun sh"
-	if cmd, err := m.command(context.Background()); err == nil {
-		t.Errorf("a credential with a newline: h9's arguments are %q, and no error", cmd.Args)
+	// A repository with plans of its own, and another schematic's home.
+	for file, data := range map[string]string{
+		planFile:               "memory 8G  # more, for the compiler\nnetallow tcp!proxy.golang.org!443\nenv LANG=en_US.UTF-8\n",
+		buildPlanFile:          "netallow tcp!dl.google.com!443\nrun /bin/sh -c 'apk add go'\n",
+		".git/hooks/pre-push":  "",
+		".vm/other9/home/note": "",
+	} {
+		writeFile(t, filepath.Join(project, file), data, 0o644)
+	}
+	if got, want := text(true), roots+`
+# viber9
+dir './.vm/x9/project:#L:ro'
+
+# schematics/x9/AGENTS.plan
+bind '/mnt/home:#L/root:c'
+cwd . rw
+allow read ./.vm
+env TERM=xterm
+run claude
+
+# AGENTS.plan
+memory 8G
+netallow tcp!proxy.golang.org!443
+env LANG=en_US.UTF-8
+
+# viber9
+allow read ./AGENTS.plan
+allow read ./build.plan
+allow read ./.git/hooks
+deny read ./.git/config
+deny read ./.vm/other9
+env COLORTERM=truecolor
+
+# schematics/x9/credentials
+env X_KEY=a-secret
+`; got != want {
+		t.Errorf("a project's plan is:\n%s\nnot:\n%s", got, want)
+	}
+	if got := text(false); strings.Contains(got, "a-secret") || strings.Contains(got, "credentials") {
+		t.Errorf("the plan without its credentials holds one:\n%s", got)
+	}
+
+	// The plan of the machine that builds the project's layer.
+	p, err := m.projectPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.ToPlan()
+	if want := "# viber9\n" +
+		"dir '" + dir + "/.vm/alpine:#L:ro'\n" +
+		"dir '" + dir + "/.vm/x9/layer:#L:ro'\n" +
+		`dir './.vm/x9/project:#L:up'
+cwd . ro
+deny read ./.env
+deny read ./.vm/x9/home
+net outbound
+netallow tcp!dl-cdn.alpinelinux.org!443
+memory 2G
+timeout 30m
+env HOME=/tmp
+
+# build.plan
+netallow tcp!dl.google.com!443
+run /bin/sh -c 'apk add go'
+
+# viber9
+deny read ./.vm/other9
+`; err != nil || got != want {
+		t.Errorf("the plan that builds the project's layer is, %v:\n%s\nnot:\n%s", err, got, want)
+	}
+
+	// A worktree's .git is a file that names a repository elsewhere.
+	if err := os.RemoveAll(filepath.Join(project, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, ".git"), "gitdir: /elsewhere\n", 0o644)
+	if got := text(false); !strings.Contains(got, "\nallow read ./.git\n") || strings.Contains(got, ".git/") {
+		t.Errorf("a worktree's plan doesn't keep its .git as it is:\n%s", got)
+	}
+
+	// A project with no build.plan has no layer of its own.
+	if _, err := m.projectPlan(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(project, buildPlanFile)); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(false); strings.Contains(got, projectDir) {
+		t.Errorf("with no build.plan, the plan mounts a layer of the project's:\n%s", got)
+	}
+	if p, err := m.projectPlan(); err == nil {
+		t.Errorf("with no build.plan, the plan that builds the project's layer is %v", p.Lines())
+	}
+}
+
+// The program on its arguments, with a stand-in for h9: the project is the
+// working directory, viber9's directory is $VIBER9, and under a
+// schematic's name the program runs that schematic's machine.
+func TestCli(t *testing.T) {
+	dir := top(t, "x9", "dir ./.vm/alpine:#L:ro\nrun sh\n", "")
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, "record")
+	h9 := filepath.Join(dir, "h9")
+	writeFile(t, h9, "#!/bin/sh\n{ echo \"in $(pwd -P)\"; echo \"arguments: $*\"; cat <&3; } > \"$RECORD\"\n", 0o755)
+	t.Setenv("H9", h9)
+	t.Setenv("VIBER9", dir)
+	t.Setenv("RECORD", record)
+	t.Setenv("TERM", "vt100")
+	t.Setenv("COLORTERM", "")
+	t.Chdir(project)
+
+	if err := cli("viber9", nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+		t.Errorf("with no command: %v", err)
+	}
+	if err := cli("viber9", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "viber9 build x9") {
+		t.Errorf("a schematic that isn't built: %v", err)
+	}
+	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
+	want := "in " + project + "\narguments: --plan /dev/fd/3 -- sh -c true\n" +
+		"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.vm/alpine:#L:ro'\nrun sh\n\n" +
+		"# viber9\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
+	for _, c := range []struct {
+		self string
+		args []string
+	}{
+		{"viber9", []string{"run", "x9", "sh", "-c", "true"}},
+		{"/usr/local/bin/x9", []string{"sh", "-c", "true"}},
+	} {
+		os.Remove(record)
+		if err := cli(c.self, c.args); err != nil {
+			t.Errorf("%s %q: %v", c.self, c.args, err)
+		}
+		if got, _ := os.ReadFile(record); string(got) != want {
+			t.Errorf("%s %q ran h9:\n%s\nnot:\n%s", c.self, c.args, got, want)
+		}
+	}
+	// What the machine keeps is in the project, in a directory git ignores.
+	if got, _ := os.ReadFile(filepath.Join(project, vmDir, ".gitignore")); string(got) != "*\n" {
+		t.Errorf("the project's %s/.gitignore holds %q", vmDir, got)
+	}
+	if !isDir(filepath.Join(project, vmDir, "x9", homeDir)) {
+		t.Errorf("the project has no home for the machine")
+	}
+	if isDir(filepath.Join(dir, vmDir, "x9", homeDir)) {
+		t.Errorf("the machine's home is in viber9's directory, not the project")
+	}
+
+	t.Setenv("VIBER9", project)
+	if err := cli("viber9", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "$VIBER9") {
+		t.Errorf("a $VIBER9 with no schematics: %v", err)
+	}
+}
+
+// With no $VIBER9 and a program that isn't in viber9's directory, as
+// under go run and go test, viber9's directory is the one at or above the
+// working directory.
+func TestTopDir(t *testing.T) {
+	want, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIBER9", "")
+	t.Chdir(filepath.Join(schematicsDir, "claude9"))
+	if got, err := topDir(); err != nil || got != want {
+		t.Errorf("from a schematic's directory, viber9's is %s, %v, not %s", got, err, want)
+	}
+	t.Chdir(t.TempDir())
+	if got, err := topDir(); err == nil {
+		t.Errorf("from a directory apart, viber9's is %s", got)
 	}
 }
 

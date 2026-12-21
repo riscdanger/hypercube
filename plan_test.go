@@ -1,8 +1,10 @@
 package main
 
 // What each schematic's plans allow and refuse, checked in real h9
-// machines on a scratch copy of this repository. A test here is what says
-// what h9 does with a plan's line, so it can be run again on the next h9.
+// machines: on a scratch copy of this repository, which is a project with
+// plans of its own, and on projects apart from it. A test here is what
+// says what h9 does with a plan's line, so it can be run again on the next
+// h9.
 //
 // The tests skip without h9, or without a Linux root: $H9_LINUX, an
 // unpacked root with a shell, else the built .vm/alpine.
@@ -18,17 +20,25 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"viber9/plans"
 )
 
 const (
 	// neighbor is a schematic the scratch repository has roots of: what a
 	// machine isn't to reach of another's.
 	neighbor = "neighbor9"
-	// baseFile is a file of the scratch repository's base root, in /etc.
-	baseFile = "viber9-base"
+	// Files of the scratch repository's roots, in /etc: one of the base,
+	// one of the schematic's layer, one of the project's, and one that
+	// both layers have.
+	baseFile    = "viber9-base"
+	harnessFile = "viber9-harness"
+	projectFile = "viber9-project"
+	bothFile    = "viber9-both"
 	// hostOnly is a variable of the environment h9 itself runs in.
 	hostOnly = "VIBER9_HOST_ONLY"
 
@@ -50,9 +60,11 @@ func each(t *testing.T, test func(t *testing.T, m *machine)) {
 	}
 }
 
-// scratch returns a schematic's machine in a scratch repository: this
-// one's schematics, a Linux root as the base, an empty layer and home for
-// the schematic, a neighbor's home, and the files the plans have rules for.
+// scratch returns a schematic's machine in a scratch repository, which is
+// viber9's directory and the project both: this one's schematics and its
+// own plans, a Linux root as the base, a layer for the schematic and one
+// for the project, each marked as built, a home, a neighbor's home, and
+// the files the plans have rules for.
 func scratch(t *testing.T, name string) *machine {
 	t.Helper()
 	h9, err := h9Binary()
@@ -77,24 +89,43 @@ func scratch(t *testing.T, name string) *machine {
 			t.Fatal(err)
 		}
 	}
-	m := &machine{h9: h9, dir: dir, name: name, env: func(string) string { return "" }}
-	for _, d := range []string{m.vm(layerDir), m.vm(homeDir)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
+	m := &machine{h9: h9, top: dir, dir: dir, name: name, env: func(string) string { return "" }}
+	if err := os.MkdirAll(m.vm(homeDir), 0o755); err != nil {
+		t.Fatal(err)
 	}
+	layer, project := filepath.Join(vmDir, name, layerDir, "etc"), filepath.Join(vmDir, name, projectDir, "etc")
 	for file, data := range map[string]string{
-		"file.txt":                   "a file of the repository\n",
-		".env":                       "SECRET=1\n",
-		".git/HEAD":                  "ref: refs/heads/main\n",
-		".git/config":                gitConfig,
-		".git/hooks/pre-push.sample": "#!/bin/sh\n",
+		planFile:                              repoFile(t, planFile),
+		buildPlanFile:                         repoFile(t, buildPlanFile),
+		"build.sh":                            repoFile(t, "build.sh"),
+		filepath.Join(layer, harnessFile):     "from the harness\n",
+		filepath.Join(layer, bothFile):        "from the harness\n",
+		filepath.Join(project, projectFile):   "from the project\n",
+		filepath.Join(project, bothFile):      "from the project\n",
+		filepath.Join(vmDir, name, stampFile): "2026-01-01T00:00:00Z\n",
+		"file.txt":                            "a file of the repository\n",
+		".env":                                "SECRET=1\n",
+		".git/HEAD":                           "ref: refs/heads/main\n",
+		".git/config":                         gitConfig,
+		".git/hooks/pre-push.sample":          "#!/bin/sh\n",
 		filepath.Join(vmDir, baseDir, "etc", baseFile):   "from the base\n",
 		filepath.Join(vmDir, neighbor, homeDir, "token"): "the neighbor's login\n",
 	} {
 		writeFile(t, filepath.Join(dir, file), data, 0o644)
 	}
+	built(t, m)
 	return m
+}
+
+// built marks the project's layer as built from its build.plan, on the
+// schematic's layer as it is.
+func built(t *testing.T, m *machine) {
+	t.Helper()
+	wants, err := m.projectWants()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, m.vm(projectStamp), wants, 0o644)
 }
 
 func writeFile(t *testing.T, name, data string, perm os.FileMode) {
@@ -200,6 +231,7 @@ func repoFile(t *testing.T, name string) string {
 
 // The files a machine reaches: the repository to work with, and in it,
 // read-only, what would change a machine or what git on the host runs.
+// Its root is the base, the schematic's layer, and the project's over it.
 func TestPlanFiles(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
 		schematic := path.Join(schematicsDir, m.name)
@@ -225,10 +257,23 @@ func TestPlanFiles(t *testing.T) {
 			{false, "mv " + schematicsDir + " moved"},
 			{false, "mkdir " + schematicsDir + "/new9"},
 
+			// The project's own plans, which viber9 guards, and what its
+			// build.plan runs, which its AGENTS.plan does.
+			{true, "cat " + planFile + " " + buildPlanFile + " build.sh"},
+			{false, "echo x >> " + planFile},
+			{false, "rm " + planFile},
+			{false, "echo evil > new.plan && mv new.plan " + planFile},
+			{false, "mv " + planFile + " moved.plan"},
+			{false, "echo x >> " + buildPlanFile},
+			{false, "rm " + buildPlanFile},
+			{false, "echo x >> build.sh"},
+
 			// The roots built from them.
 			{false, "echo x > " + vmDir + "/" + baseDir + "/new"},
 			{false, "echo x > " + vm + "/" + layerDir + "/new"},
 			{false, "echo x > " + vm + "/" + stampFile},
+			{false, "echo x > " + vm + "/" + projectDir + "/new"},
+			{false, "echo x > " + vm + "/" + projectStamp},
 			{false, "echo x > " + vmDir + "/new"},
 			{false, "mv " + vmDir + " moved"},
 
@@ -247,9 +292,11 @@ func TestPlanFiles(t *testing.T) {
 			{false, "ls " + vmDir + "/" + neighbor},
 			{false, "ls " + vmDir + " | grep -qx " + neighbor},
 
-			// The root: the base's files, and writes that end with the
-			// machine. The home's are kept.
-			{true, "cat /etc/" + baseFile},
+			// The root: the base's files, the schematic's layer's, and the
+			// project's over both, and writes that end with the machine.
+			// The home's are kept.
+			{true, "cat /etc/" + baseFile + " /etc/" + harnessFile + " /etc/" + projectFile},
+			{true, "grep -q project /etc/" + bothFile},
 			{true, "echo x > /etc/new && cat /etc/new"},
 			{true, "rm /etc/" + baseFile},
 			{true, "echo x > /tmp/new"},
@@ -266,18 +313,54 @@ func TestPlanFiles(t *testing.T) {
 			filepath.Join(vmDir, m.name, homeDir, "note"):                "kept\n",
 			filepath.Join(vmDir, m.name, homeDir, ".config", "settings"): "kept\n",
 			filepath.Join(vmDir, m.name, layerDir, "root", "note"):       "",
-			filepath.Join(vmDir, baseDir, "etc", baseFile):               "from the base\n",
-			filepath.Join(vmDir, baseDir, "etc", "new"):                  "",
-			filepath.Join(vmDir, m.name, layerDir, "etc", "new"):         "",
-			filepath.Join(vmDir, neighbor, homeDir, "token"):             "the neighbor's login\n",
-			filepath.Join(schematicsDir, m.name, "new"):                  "",
-			filepath.Join(schematicsDir, m.name, planFile):               repoFile(t, filepath.Join(schematicsDir, m.name, planFile)),
-			filepath.Join(schematicsDir, m.name, buildPlanFile):          repoFile(t, filepath.Join(schematicsDir, m.name, buildPlanFile)),
+			filepath.Join(vmDir, m.name, projectDir, "root", "note"):     "",
+			filepath.Join(vmDir, m.name, projectDir, "etc", "new"):       "",
+			planFile:      repoFile(t, planFile),
+			buildPlanFile: repoFile(t, buildPlanFile),
+			"build.sh":    repoFile(t, "build.sh"),
+			filepath.Join(vmDir, baseDir, "etc", baseFile):       "from the base\n",
+			filepath.Join(vmDir, baseDir, "etc", "new"):          "",
+			filepath.Join(vmDir, m.name, layerDir, "etc", "new"): "",
+			filepath.Join(vmDir, neighbor, homeDir, "token"):     "the neighbor's login\n",
+			filepath.Join(schematicsDir, m.name, "new"):          "",
+			filepath.Join(schematicsDir, m.name, planFile):       repoFile(t, filepath.Join(schematicsDir, m.name, planFile)),
+			filepath.Join(schematicsDir, m.name, buildPlanFile):  repoFile(t, filepath.Join(schematicsDir, m.name, buildPlanFile)),
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
 			}
 		}
+	})
+}
+
+// What a machine makes gets no more permission than the directory it is
+// made in has, whatever mode it asks for and whatever its umask: h9's
+// kernel is Plan 9's, and that is its rule for a create. It holds in
+// memory, in the root, in the home and in the project, and chmod sets what
+// the create left out. A program that makes a directory in a private one
+// and counts on its mode finds less, as untar did under go test, whose
+// temporary directory is the owner's alone.
+func TestPlanModes(t *testing.T) {
+	each(t, func(t *testing.T, m *machine) {
+		var checks []check
+		for _, where := range []string{"/tmp", "/var", "$HOME", "$PWD"} {
+			in := where + "/modes"
+			mode := func(name, want string) string {
+				return "test $(stat -c %a " + in + "/" + name + ") = " + want
+			}
+			checks = append(checks,
+				check{true, "mkdir " + in + " && chmod 700 " + in},
+				check{true, "mkdir " + in + "/dir && " + mode("dir", "700")},
+				check{true, "echo x > " + in + "/file && " + mode("file", "600")},
+				check{true, "mkdir -p " + in + "/a/b && " + mode("a/b", "700")},
+				check{true, "(umask 0 && mkdir " + in + "/open) && " + mode("open", "700")},
+				check{true, "chmod 755 " + in + "/dir && " + mode("dir", "755")},
+				check{true, "chmod 644 " + in + "/file && " + mode("file", "644")},
+				check{true, "chmod 755 " + in + " && mkdir " + in + "/after && " + mode("after", "755")},
+				check{true, "echo x > " + in + "/after/file && " + mode("after/file", "644")},
+			)
+		}
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, checks)
 	})
 }
 
@@ -372,20 +455,254 @@ func TestBuildPlan(t *testing.T) {
 	})
 }
 
-// print prints both plans, AGENTS.plan with what run hides from it.
+// print prints each plan as h9 compiles it, the machine's with what viber9
+// hides from it, and with layers as h9 gets it: each line under the file
+// it is from. It never prints a credential.
 func TestPrint(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
-		for buildPlan, want := range map[bool]string{
-			false: "deny read " + filepath.Join(m.dir, vmDir, neighbor) + "\n",
-			true:  "\nrun ",
+		names, err := m.credentials()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.env = func(name string) string {
+			if slices.Contains(names, name) {
+				return "a-secret"
+			}
+			return ""
+		}
+		harness := path.Join(schematicsDir, m.name)
+		for show, wants := range map[printed][]string{
+			{}:                   {"deny read " + filepath.Join(m.dir, vmDir, neighbor) + "\n", "\nrun "},
+			{harnessBuild: true}: {"\nrun "},
+			{projectBuild: true}: {"\nrun ", filepath.Join(m.dir, vmDir, m.name, projectDir)},
+			{layers: true}: {
+				"# " + harness + "/" + planFile + "\ndir ",
+				"\n# " + added + "\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
+				"\n# " + planFile + "\nallow read ./" + schematicsDir + "\n",
+				"\n# " + added + "\nallow read ./" + planFile + "\nallow read ./" + buildPlanFile + "\n",
+				"\ndeny read ./" + vmDir + "/" + neighbor + "\n",
+			},
+			{layers: true, harnessBuild: true}: {"# " + harness + "/" + buildPlanFile + "\ndir "},
+			{layers: true, projectBuild: true}: {
+				"# " + added + "\ndir ",
+				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:up") + "\n",
+				"\n# " + buildPlanFile + "\n",
+			},
 		} {
 			var out bytes.Buffer
 			m.stdout, m.stderr = &out, &out
-			if err := m.print(deadline(t), buildPlan); err != nil {
-				t.Fatalf("print: %v\n%s", err, &out)
+			if err := m.print(deadline(t), show); err != nil {
+				t.Fatalf("print %+v: %v\n%s", show, err, &out)
 			}
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("print, with build.plan %v: no %q in:\n%s", buildPlan, want, &out)
+			for _, want := range wants {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("print %+v: no %q in:\n%s", show, want, &out)
+				}
+			}
+			if strings.Contains(out.String(), "a-secret") {
+				t.Errorf("print %+v prints a credential:\n%s", show, &out)
+			}
+		}
+	})
+}
+
+// A schematic's plans mean to h9 what they mean once package plans has
+// read and written them: h9 compiles both to the same machine.
+func TestPlansRead(t *testing.T) {
+	each(t, func(t *testing.T, m *machine) {
+		for _, name := range []string{planFile, buildPlanFile} {
+			p, err := readPlan(m.file(name), name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := p.ToPlan()
+			if err != nil {
+				t.Fatal(err)
+			}
+			written := filepath.Join(t.TempDir(), name)
+			writeFile(t, written, text, 0o644)
+			compiled := func(file string) string {
+				return output(t, m.h9Command(deadline(t), m.top, "--plan", file, "--print"))
+			}
+			if got, want := compiled(written), compiled(m.file(name)); got != want {
+				t.Errorf("h9 compiles %s, read and written, to:\n%s\nand the file itself to:\n%s", name, got, want)
+			}
+		}
+	})
+}
+
+// project returns m as the machine of a project apart from viber9's
+// directory: a directory with a file to work on, and the files given.
+func project(t *testing.T, m *machine, files map[string]string) *machine {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "work.txt"), "a file of the project\n", 0o644)
+	for file, data := range files {
+		writeFile(t, filepath.Join(dir, file), data, 0o644)
+	}
+	in := *m
+	in.dir = dir
+	return &in
+}
+
+// A project apart from viber9's directory, with plans of its own. Its
+// machine works on it, and of viber9's directory has the roots alone. The
+// project's AGENTS.plan adds its lines to the schematic's, its build.plan
+// builds a layer over the schematic's, and what the machine keeps is in
+// the project.
+func TestProject(t *testing.T) {
+	each(t, func(t *testing.T, top *machine) {
+		const plan = "# What this project adds.\nenv PROJECT=made\nallow read ./locked\n"
+		m := project(t, top, map[string]string{
+			planFile:      plan,
+			buildPlanFile: "run /bin/sh -c 'echo built by the project > /etc/" + bothFile + " && rm /etc/" + baseFile + " && cat /mnt/term/cwd/work.txt > /etc/" + projectFile + "'\n",
+			"locked/file": "read-only\n",
+			".git/HEAD":   "ref: refs/heads/main\n",
+			".git/config": gitConfig,
+		})
+		if err := m.ready(); err == nil || !strings.Contains(err.Error(), "isn't built") {
+			t.Fatalf("with no layer built for the project, ready: %v", err)
+		}
+		var said bytes.Buffer
+		m.stdout, m.stderr = &said, &said
+		if err := m.buildProject(deadline(t), false); err != nil {
+			t.Fatalf("the project's build: %v\n%s", err, &said)
+		}
+		if err := m.ready(); err != nil {
+			t.Fatal(err)
+		}
+		vm := path.Join(vmDir, m.name)
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			// The project to work on, and nothing of viber9's directory.
+			{true, "test $PWD = /mnt/term/cwd"},
+			{true, "cat work.txt"},
+			{true, "echo made > made-in-machine"},
+			{false, "ls " + schematicsDir},
+			{false, "cat /mnt/term" + m.top + "/file.txt"},
+			{false, "ls /mnt/term" + m.top + "/" + vmDir},
+
+			// The root: the base, the schematic's layer, and over them
+			// what the project's build.plan made.
+			{true, "cat /etc/" + harnessFile},
+			{true, "grep -q 'built by the project' /etc/" + bothFile},
+			{true, "grep -q 'a file of the project' /etc/" + projectFile},
+			{false, "cat /etc/" + baseFile},
+
+			// The project's lines, on the schematic's.
+			{true, "test \"$PROJECT\" = made"},
+			{true, "cat locked/file"},
+			{false, "echo x > locked/new"},
+
+			// Its plans, and what git on the host runs or obeys: read-only
+			// where there is one, and not to be made where there is none.
+			{true, "cat " + planFile + " " + buildPlanFile},
+			{false, "echo 'netallow tcp!*!443' >> " + planFile},
+			{false, "echo evil > new.plan && mv new.plan " + planFile},
+			{false, "echo x >> " + buildPlanFile},
+			{false, "rm " + buildPlanFile},
+			{true, "echo 'ref: refs/heads/other' > .git/HEAD"},
+			{false, "echo x >> .git/config"},
+			{false, "mkdir .git/hooks"},
+			{false, "echo x > .git/hooks/pre-commit"},
+
+			// What the machine keeps, in the project.
+			{false, "echo x > " + vm + "/" + projectDir + "/new"},
+			{false, "echo x > " + vm + "/" + projectStamp},
+			{true, "echo kept > $HOME/note"},
+		})
+		for file, want := range map[string]string{
+			filepath.Join(m.dir, "made-in-machine"):                          "made\n",
+			filepath.Join(m.dir, planFile):                                   plan,
+			filepath.Join(m.dir, vmDir, ".gitignore"):                        "*\n",
+			filepath.Join(m.dir, vmDir, m.name, homeDir, "note"):             "kept\n",
+			filepath.Join(m.dir, vmDir, m.name, projectDir, "etc", bothFile): "built by the project\n",
+			filepath.Join(m.dir, vmDir, baseDir, "etc", baseFile):            "",
+			filepath.Join(m.top, vmDir, m.name, homeDir, "note"):             "",
+			filepath.Join(m.top, vmDir, m.name, layerDir, "etc", bothFile):   "from the harness\n",
+			filepath.Join(m.top, vmDir, m.name, projectDir, "etc", bothFile): "from the project\n",
+			filepath.Join(m.top, vmDir, baseDir, "etc", baseFile):            "from the base\n",
+			filepath.Join(m.top, "made-in-machine"):                          "",
+		} {
+			data, err := os.ReadFile(file)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if string(data) != want {
+				t.Errorf("on the host, %s holds %q, not %q", file, data, want)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(m.dir, vmDir, m.name, projectDir, "etc", ".wh."+baseFile)); err != nil {
+			t.Errorf("the project's layer has no mark for the file its build removed: %v", err)
+		}
+
+		// A layer is built from a build.plan, on a build of the
+		// schematic's layer: after another of either, it is to be built
+		// again.
+		writeFile(t, filepath.Join(m.dir, buildPlanFile), "run /bin/sh -c 'echo built again > /etc/"+bothFile+"'\n", 0o644)
+		if err := m.ready(); err == nil || !strings.Contains(err.Error(), "older") {
+			t.Errorf("after a change to the build.plan, ready: %v", err)
+		}
+		if err := m.buildProject(deadline(t), false); err != nil {
+			t.Fatalf("the project's build, again: %v\n%s", err, &said)
+		}
+		if got := guest(t, m, "cat", "/etc/"+bothFile, "/etc/"+baseFile); got != "built again\nfrom the base\n" {
+			t.Errorf("after the build.plan changed and was built, the root's files hold %q", got)
+		}
+		writeFile(t, m.shared(m.name, stampFile), "2026-06-01T00:00:00Z\n", 0o644)
+		if err := m.ready(); err == nil || !strings.Contains(err.Error(), "older") {
+			t.Errorf("after another build of the schematic's layer, ready: %v", err)
+		}
+	})
+}
+
+// A bare directory is a project too: its machine is the schematic's, on
+// that directory. The machine makes there no plan and no repository, which
+// would be the next machine's, or the host's git's, to obey.
+func TestBareProject(t *testing.T) {
+	each(t, func(t *testing.T, top *machine) {
+		m := project(t, top, nil)
+		if err := m.ready(); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.prepare(); err != nil {
+			t.Fatal(err)
+		}
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			{true, "cat work.txt"},
+			{true, "echo made > made-in-machine && mkdir sub && echo x > sub/file"},
+			{true, "grep -q harness /etc/" + bothFile},
+			{false, "cat /etc/" + projectFile},
+			{true, "echo kept > $HOME/note"},
+
+			{false, "echo 'netallow tcp!*!443' > " + planFile},
+			{false, "echo x > other && mv other " + planFile},
+			{false, "ln -s work.txt " + planFile},
+			{false, "echo 'run sh' > " + buildPlanFile},
+			{false, "mkdir " + buildPlanFile},
+			{false, "mkdir .git"},
+			{false, "echo x > .git"},
+			{false, "echo x > " + vmDir + "/new"},
+		})
+		entries, err := os.ReadDir(m.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if want := []string{vmDir, "made-in-machine", "other", "sub", "work.txt"}; !slices.Equal(names, want) {
+			t.Errorf("after its machine, the project holds %q, not %q", names, want)
+		}
+		for file, want := range map[string]string{
+			filepath.Join(vmDir, ".gitignore"):            "*\n",
+			filepath.Join(vmDir, m.name, homeDir, "note"): "kept\n",
+		} {
+			if got := hostFile(t, m, file); got != want {
+				t.Errorf("on the host, the project's %s holds %q, not %q", file, got, want)
 			}
 		}
 	})
@@ -399,7 +716,7 @@ const claudeAPI = "api.anthropic.com"
 func TestClaude9(t *testing.T) {
 	t.Parallel()
 	m := scratch(t, "claude9")
-	writeFile(t, filepath.Join(m.vm(layerDir), "usr", "bin", "claude"),
+	writeFile(t, filepath.Join(m.shared(m.name, layerDir), "usr", "bin", "claude"),
 		"#!/bin/sh\necho \"claude in $PWD, home $HOME, updates off $DISABLE_AUTOUPDATER\"\n", 0o755)
 	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /root, updates off 1\n"; got != want {
 		t.Errorf("the plan's run line printed %q, not %q", got, want)
@@ -445,10 +762,10 @@ func TestClaude9Built(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := scratch(t, "claude9")
-	if err := os.Remove(m.vm(layerDir)); err != nil {
+	if err := os.RemoveAll(m.shared(m.name, layerDir)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(layer, m.vm(layerDir)); err != nil {
+	if err := os.Symlink(layer, m.shared(m.name, layerDir)); err != nil {
 		t.Fatal(err)
 	}
 	m.env = func(name string) string {
@@ -462,4 +779,40 @@ func TestClaude9Built(t *testing.T) {
 	if !strings.Contains(out, "Invalid API key") {
 		t.Errorf("Claude Code got no answer from %s about its key:\n%s", claudeAPI, out)
 	}
+}
+
+// This repository's own layer, when it is built: in the schematic's
+// machine, on the layers the builds made, Go is the version go.mod names.
+func TestBuilt(t *testing.T) {
+	each(t, func(t *testing.T, m *machine) {
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		real := &machine{top: wd, dir: wd, name: m.name}
+		if err := real.ready(); err != nil {
+			t.Skip(err)
+		}
+		for scratch, built := range map[string]string{
+			m.shared(m.name, layerDir): real.shared(m.name, layerDir),
+			m.vm(projectDir):           real.vm(projectDir),
+		} {
+			if err := os.RemoveAll(scratch); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(built, scratch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		named := regexp.MustCompile(`(?m)^go (\S+)$`).FindStringSubmatch(repoFile(t, "go.mod"))
+		if named == nil {
+			t.Fatal("go.mod names no version of Go")
+		}
+		if got, want := guest(t, m, "go", "version"), "go version go"+named[1]; !strings.HasPrefix(got, want) {
+			t.Errorf("in the machine, go version prints %q, not %s", got, want)
+		}
+		if got := guest(t, m, "go", "env", "GOTOOLCHAIN", "GOPROXY"); got != "local\noff\n" {
+			t.Errorf("in the machine, Go's toolchain and proxy are %q, not the project's plan's", got)
+		}
+	})
 }
