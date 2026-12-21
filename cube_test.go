@@ -59,7 +59,7 @@ net outbound
 netallow udp!127.0.0.1!65535
 netallow udp!::1!65535
 
-# schematics/x9/cube.star
+# schematics/x9.star
 netallow tcp!a.example.com!443
 netallow tcp!b.example.com!443
 netallow tcp!git.example.com!22
@@ -68,7 +68,7 @@ env LANG=de_DE.UTF-8
 env ONE=1
 run x 'it''s'
 
-# schematics/x9/cube.star, plan
+# schematics/x9.star, plan
 timeout 5m
 pids 100
 allow read ./docs
@@ -79,14 +79,14 @@ allow read ./docs
 	if want := `# hypercube
 dir './.vm/alpine:#L:ro'
 dir './.vm/x9/layer:#L:up'
-cwd ./schematics/x9 ro
+cwd ./schematics ro
 net outbound
 netallow tcp!dl-cdn.alpinelinux.org!443
 memory 2G
 timeout 30m
 env HOME=/tmp
 
-# schematics/x9/cube.star
+# schematics/x9.star
 netallow tcp!dl.example.com!443
 netallow tcp!apk.example.com!8443
 netallow tcp!more.example.com!443
@@ -142,10 +142,10 @@ func TestCubeErrors(t *testing.T) {
 	}
 }
 
-// A schematic is a cube.star or plan files, and never both.
+// A schematic is a Starlark file or a directory of plans, and never both.
 func TestCubeOrPlans(t *testing.T) {
 	dir := top(t, "x9", "run sh\n", "")
-	writeFile(t, filepath.Join(dir, schematicsDir, "x9", cubeFile), `cube(run = ["sh"])`, 0o644)
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), `cube(run = ["sh"])`, 0o644)
 	m := &machine{top: dir, dir: dir, name: "x9", env: func(string) string { return "" }}
 	if _, err := m.plan(false); err == nil || !strings.Contains(err.Error(), planFile) {
 		t.Errorf("a schematic with both: %v", err)
@@ -153,15 +153,14 @@ func TestCubeOrPlans(t *testing.T) {
 }
 
 // The steps of a build, in a real machine: in order, each a shell of its
-// own in the schematic's directory, with the layer taking what they write,
+// own in schematics/, with the layer taking what they write,
 // and none after one that fails.
 func TestCubeBuild(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
 		m.name, m.evaluated = "steps9", nil
-		dir := filepath.Join(m.top, schematicsDir, m.name)
-		writeFile(t, filepath.Join(dir, "beside.sh"), "echo \"it's $1\" >> /etc/steps\n", 0o644)
+		writeFile(t, filepath.Join(m.top, schematicsDir, "beside.sh"), "echo \"it's $1\" >> /etc/steps\n", 0o644)
 		build := func(steps string) (string, error) {
-			writeFile(t, filepath.Join(dir, cubeFile), "cube(run = ['sh'], build = ["+steps+"])", 0o644)
+			writeFile(t, filepath.Join(m.top, cubeFile(m.name)), "cube(run = ['sh'], build = ["+steps+"])", 0o644)
 			var out bytes.Buffer
 			b := *m
 			b.stdout, b.stderr = &out, &out

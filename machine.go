@@ -1,11 +1,12 @@
 // Package hypercube builds and runs h9 machines for coding harnesses, one
 // machine to a harness, on the project it is run in.
 //
-// A schematic, a directory of schematics/, is a harness's machine as h9
-// plans: the one the harness runs in, its Linux root, the files it reaches,
-// its network, and what it runs, and the one that installs the harness in a
-// layer of that root. It is a cube.star, which this package makes the two
-// plans from (cube.go), or the plans themselves, AGENTS.plan and build.plan.
+// A schematic is a harness's machine as h9 plans: the one the harness runs
+// in, its Linux root, the files it reaches, its network, and what it runs,
+// and the one that installs the harness in a layer of that root. It is a
+// Starlark file of schematics/, NAME.star, which this package makes the two
+// plans from (cube.go), or a directory there of the plans themselves,
+// AGENTS.plan and build.plan.
 //
 // A project is the directory the program is run in, the one a machine
 // works on. Its own AGENTS.plan, when it has one, is lines on top of the
@@ -26,6 +27,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"autonaut.tools/hypercube/plans"
@@ -101,8 +103,8 @@ func isDir(name string) bool {
 	return err == nil && info.IsDir()
 }
 
-// schematics returns the names of the schematics in top: each directory of
-// schematics/ with a cube.star or an AGENTS.plan.
+// schematics returns the names of the schematics in top, in order: each
+// NAME.star of schematics/, and each directory there with an AGENTS.plan.
 func schematics(top string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(top, schematicsDir))
 	if err != nil {
@@ -110,14 +112,15 @@ func schematics(top string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		for _, file := range []string{cubeFile, planFile} {
-			if _, err := os.Stat(filepath.Join(top, schematicsDir, e.Name(), file)); err == nil {
-				names = append(names, e.Name())
-				break
-			}
+		if name, ok := strings.CutSuffix(e.Name(), cubeExt); ok && name != "" && !e.IsDir() {
+			names = append(names, name)
+		} else if _, err := os.Stat(filepath.Join(top, schematicsDir, e.Name(), planFile)); err == nil {
+			names = append(names, e.Name())
 		}
 	}
-	return names, nil
+	// A name can be there twice, as both, which cube refuses.
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 // checkSchematic reports whether name is a schematic in top.
@@ -148,7 +151,7 @@ type machine struct {
 	// it, since h9 resolves a plan's relative paths from its working
 	// directory, and what a machine keeps of the project is in its vmDir.
 	dir            string
-	name           string              // the schematic, a directory of top's schematics/
+	name           string              // the schematic, one of top's schematics/
 	env            func(string) string // the host's environment
 	stdin          io.Reader
 	stdout, stderr io.Writer
@@ -156,7 +159,7 @@ type machine struct {
 	evaluated *cube // the schematic's cubeFile, once cube has run it
 }
 
-// file returns the path of one of the schematic's files.
+// file returns the path of a file of a schematic that is a directory.
 func (m *machine) file(name string) string {
 	return filepath.Join(m.top, schematicsDir, m.name, name)
 }
@@ -305,11 +308,11 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if err != nil {
 		return p, err
 	}
-	from := credentialsFile
+	from := path.Join(schematicsDir, m.name, credentialsFile)
 	if m.evaluated != nil {
-		from = cubeFile + ", credentials"
+		from = cubeFile(m.name) + ", credentials"
 	}
-	p = p.From(path.Join(schematicsDir, m.name, from))
+	p = p.From(from)
 	for _, name := range names {
 		v := m.env(name)
 		if strings.ContainsAny(v, "\r\n") {

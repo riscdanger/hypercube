@@ -1,6 +1,6 @@
 # AGENTS.plan: what hypercube, as a project, adds to the machine of a harness
 # that works on it. These lines go on top of the harness's own plan, which
-# schematics/<harness>/cube.star makes, and a line a plan has one of, such as
+# schematics/<harness>.star makes, and a line a plan has one of, such as
 # memory or run, would replace the harness's.
 #
 #   bin/cube build claude9      builds, last, the layer build.plan makes

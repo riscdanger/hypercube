@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -17,16 +18,22 @@ import (
 	"autonaut.tools/hypercube/plans"
 )
 
-// cubeFile is a schematic in Starlark: one call of cube(), which says what
-// the harness needs, and hypercube makes both of its plans from it. It is
-// in place of planFile, buildPlanFile and credentialsFile.
+// A schematic in Starlark is a file of schematics/, its name and cubeExt:
+// one call of cube(), which says what the harness needs, and hypercube
+// makes both of its plans from it. It is in place of a directory of plans.
 //
 // The file computes and no more: Starlark gives it no files, network,
 // clock, or environment, and it ends within maxSteps.
 const (
-	cubeFile = "cube.star"
+	cubeExt  = ".star"
 	maxSteps = 1_000_000
 )
+
+// cubeFile returns the path of the Starlark file of the schematic called
+// name, from hypercube's directory.
+func cubeFile(name string) string {
+	return path.Join(schematicsDir, name+cubeExt)
+}
 
 // A cube is what a cubeFile says.
 type cube struct {
@@ -54,17 +61,16 @@ func (m *machine) cube() (*cube, error) {
 	if m.evaluated != nil {
 		return m.evaluated, nil
 	}
-	src, err := os.ReadFile(m.file(cubeFile))
+	src, err := os.ReadFile(filepath.Join(m.top, cubeFile(m.name)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{planFile, buildPlanFile, credentialsFile} {
-		if _, err := os.Lstat(m.file(name)); err == nil {
-			return nil, fmt.Errorf("%s/%s has a %s and a %s: it is one or the other", schematicsDir, m.name, cubeFile, name)
-		}
+	if _, err := os.Lstat(m.file(planFile)); err == nil {
+		return nil, fmt.Errorf("%s is both %s and %s: it is one or the other",
+			m.name, cubeFile(m.name), path.Join(schematicsDir, m.name, planFile))
 	}
 	m.evaluated, err = evalCube(m.name, src)
 	return m.evaluated, err
@@ -72,7 +78,7 @@ func (m *machine) cube() (*cube, error) {
 
 // evalCube runs the cubeFile of the schematic called name.
 func evalCube(name string, src []byte) (*cube, error) {
-	file := path.Join(schematicsDir, name, cubeFile)
+	file := cubeFile(name)
 	var made *cube
 	define := func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		if made != nil {
@@ -190,11 +196,11 @@ func newCube(name, file, fn string, args starlark.Tuple, kwargs []starlark.Tuple
 	}
 
 	// The machine that builds the layer, which takes every write to the
-	// root. Of the host it reaches the schematic, read-only.
+	// root. Of the host it reaches schematics/, read-only.
 	b := plans.New().From(added).
 		Dir(base, "#L", plans.RO).
 		Dir(layer, "#L", plans.Up).
-		Cwd("./"+path.Join(schematicsDir, name), plans.RO).
+		Cwd("./"+schematicsDir, plans.RO).
 		Net("outbound").
 		NetAllow(alpinePackages).
 		Memory("2G").
@@ -286,7 +292,7 @@ func apkStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwarg
 	return newStep(b, command.String(), hosts...)
 }
 
-// shStep is sh(command): a line of shell, in the schematic's directory.
+// shStep is sh(command): a line of shell, in schematics/.
 func shStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var command string
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "command", &command); err != nil {
@@ -298,7 +304,7 @@ func shStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs
 // newStep refuses a newline, which a plan's line can't hold.
 func newStep(b *starlark.Builtin, command string, net ...string) (starlark.Value, error) {
 	if strings.ContainsAny(command, "\r\n") {
-		return nil, fmt.Errorf("%s: a step is one line: put a longer script in a file beside %s, and run it with sh(\"sh ./FILE\")", b.Name(), cubeFile)
+		return nil, fmt.Errorf("%s: a step is one line: put a longer script in a file of %s/, and run it with sh(\"sh ./FILE\")", b.Name(), schematicsDir)
 	}
 	return step{command, net}, nil
 }

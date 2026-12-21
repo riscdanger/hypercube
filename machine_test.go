@@ -357,9 +357,9 @@ func TestTopDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HYPERCUBE", "")
-	t.Chdir(filepath.Join(schematicsDir, "claude9"))
+	t.Chdir(schematicsDir)
 	if got, err := topDir(); err != nil || got != want {
-		t.Errorf("from a schematic's directory, hypercube's is %s, %v, not %s", got, err, want)
+		t.Errorf("from schematics/, hypercube's is %s, %v, not %s", got, err, want)
 	}
 	t.Chdir(t.TempDir())
 	if got, err := topDir(); err == nil {
@@ -373,10 +373,15 @@ func TestCheckSchematic(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(dir, schematicsDir, baseDir, planFile), "", 0o644)
-	if err := checkSchematic(dir, "x9"); err != nil {
-		t.Errorf("x9: %v", err)
+	for _, file := range []string{"y9.star", ".star", "notes.md", baseDir + ".star"} {
+		writeFile(t, filepath.Join(dir, schematicsDir, file), "", 0o644)
 	}
-	for _, name := range []string{"no-plan", "missing", baseDir, "", ".", "../x9"} {
+	for _, name := range []string{"x9", "y9"} {
+		if err := checkSchematic(dir, name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"no-plan", "y9.star", ".star", "notes.md", "notes", "missing", baseDir, "", ".", "../x9"} {
 		if err := checkSchematic(dir, name); err == nil {
 			t.Errorf("%q is taken for a schematic", name)
 		}

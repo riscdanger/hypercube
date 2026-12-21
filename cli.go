@@ -23,7 +23,7 @@ func Command(self string, args []string) *cobra.Command {
 		Long: `Builds and runs h9 machines for coding harnesses, one machine to a harness,
 on the project it is run in.
 
-A schematic is a directory of schematics/, such as claude9. The project is
+A schematic is a file of schematics/, such as claude9.star. The project is
 the working directory: its AGENTS.plan adds lines to the schematic's.
 Under a schematic's name, as a link to this program named claude9 is, it is
 "run" for that schematic.

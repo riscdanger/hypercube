@@ -234,8 +234,7 @@ func repoFile(t *testing.T, name string) string {
 // Its root is the base, the schematic's layer, and the project's over it.
 func TestPlanFiles(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
-		schematic := path.Join(schematicsDir, m.name)
-		plan := path.Join(schematic, cubeFile)
+		plan := cubeFile(m.name)
 		vm := path.Join(vmDir, m.name)
 		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
 			// The files to work with, git's own among them.
@@ -251,8 +250,7 @@ func TestPlanFiles(t *testing.T) {
 			{false, "rm " + plan},
 			{false, "echo evil > new.plan && mv new.plan " + plan},
 			{false, "mv " + plan + " moved.plan"},
-			{false, "echo x > " + schematic + "/new"},
-			{false, "mv " + schematic + " moved"},
+			{false, "echo x > " + cubeFile("new9")},
 			{false, "mv " + schematicsDir + " moved"},
 			{false, "mkdir " + schematicsDir + "/new9"},
 
@@ -321,8 +319,8 @@ func TestPlanFiles(t *testing.T) {
 			filepath.Join(vmDir, baseDir, "etc", "new"):          "",
 			filepath.Join(vmDir, m.name, layerDir, "etc", "new"): "",
 			filepath.Join(vmDir, neighbor, homeDir, "token"):     "the neighbor's login\n",
-			filepath.Join(schematicsDir, m.name, "new"):          "",
-			filepath.Join(schematicsDir, m.name, cubeFile):       repoFile(t, filepath.Join(schematicsDir, m.name, cubeFile)),
+			cubeFile("new9"): "",
+			cubeFile(m.name): repoFile(t, cubeFile(m.name)),
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
@@ -412,8 +410,8 @@ func TestPlanNetwork(t *testing.T) {
 }
 
 // A build plan's machine: its writes to the root land in the schematic's
-// layer and leave the base as it was, and of the host it reaches its own
-// schematic, read-only, and no more.
+// layer and leave the base as it was, and of the host it reaches
+// schematics/, read-only, and no more.
 func TestBuildPlan(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
 		decide(t, func(script string) string {
@@ -429,8 +427,8 @@ func TestBuildPlan(t *testing.T) {
 			{true, "echo built > /root/new"},
 			{true, "test $HOME = /tmp"},
 
-			{true, "cat /mnt/term/cwd/" + cubeFile},
-			{false, "echo x >> /mnt/term/cwd/" + cubeFile},
+			{true, "cat /mnt/term/cwd/" + m.name + cubeExt},
+			{false, "echo x >> /mnt/term/cwd/" + m.name + cubeExt},
 			{false, "echo x > /mnt/term/cwd/new"},
 			{false, "cat /mnt/term" + m.dir + "/file.txt"},
 			{false, "ls /mnt/term" + m.dir + "/.git"},
@@ -445,7 +443,7 @@ func TestBuildPlan(t *testing.T) {
 			filepath.Join(vmDir, m.name, homeDir, "new"):          "",
 			filepath.Join(vmDir, baseDir, "etc", baseFile):        "from the base\n",
 			filepath.Join(vmDir, baseDir, "etc", "new"):           "",
-			filepath.Join(schematicsDir, m.name, "new"):           "",
+			filepath.Join(schematicsDir, "new"):                   "",
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
@@ -472,20 +470,20 @@ func TestPrint(t *testing.T) {
 			}
 			return ""
 		}
-		harness := path.Join(schematicsDir, m.name)
+		harness := cubeFile(m.name)
 		for show, wants := range map[printed][]string{
 			{}:                   {"deny read " + filepath.Join(m.dir, vmDir, neighbor) + "\n", "\nrun "},
 			{harnessBuild: true}: {"\nrun "},
 			{projectBuild: true}: {"\nrun ", filepath.Join(m.dir, vmDir, m.name, projectDir)},
 			{layers: true}: {
 				"# " + added + "\ndir ",
-				"\n# " + harness + "/" + cubeFile + "\nnetallow ",
+				"\n# " + harness + "\nnetallow ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
 				"\n# " + planFile + "\nallow read ./" + schematicsDir + "\n",
 				"\n# " + added + "\nallow read ./" + planFile + "\nallow read ./" + buildPlanFile + "\n",
 				"\ndeny read ./" + vmDir + "/" + neighbor + "\n",
 			},
-			{layers: true, harnessBuild: true}: {"# " + added + "\ndir ", "\n# " + harness + "/" + cubeFile + "\n"},
+			{layers: true, harnessBuild: true}: {"# " + added + "\ndir ", "\n# " + harness + "\n"},
 			{layers: true, projectBuild: true}: {
 				"# " + added + "\ndir ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:up") + "\n",
@@ -511,9 +509,13 @@ func TestPrint(t *testing.T) {
 
 // Plans mean to h9 what they mean once package plans has read and written
 // them: h9 compiles both to the same machine. These are claude9's as they
-// were by hand, before its cube.star.
+// were by hand, before its Starlark file.
 func TestPlansRead(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
+		// The build's working directory then, which h9 looks for.
+		if err := os.MkdirAll(filepath.Join(m.top, schematicsDir, "claude9"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		for _, name := range []string{planFile, buildPlanFile} {
 			file, err := filepath.Abs(filepath.Join("testdata", "claude9", name))
 			if err != nil {
