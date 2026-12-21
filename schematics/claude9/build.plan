@@ -1,0 +1,31 @@
+# build.plan: the h9 machine that builds claude9's layer of the Linux root.
+# `go run . build claude9` runs it on an empty .vm/claude9/layer.
+#
+#   go run . print -b claude9     this plan in full
+#
+# h9 resolves relative paths from the directory it runs in: the top of the
+# repository, two above this file.
+
+# The Linux root, #L: Alpine, read-only, and over it the layer, which takes
+# every write to the root: what build.sh installs lands in .vm/claude9/layer
+# as files, with a .wh. file for each name it removes.
+dir ./.vm/alpine:#L:ro
+dir ./.vm/claude9/layer:#L:up
+
+# All it reaches of the host: this schematic, read-only, for build.sh.
+cwd ./schematics/claude9 ro
+
+# The network: outbound only, to Alpine's packages and Claude Code's.
+net outbound
+netallow tcp!dl-cdn.alpinelinux.org!443
+netallow tcp!downloads.claude.ai!443
+
+# Limits. A download that hangs ends with the machine.
+memory 2G
+timeout 30m
+
+# A home in memory: what the build's programs keep in theirs is no part of
+# the layer.
+env HOME=/tmp
+
+run /bin/sh /mnt/term/cwd/build.sh

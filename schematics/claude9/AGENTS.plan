@@ -1,0 +1,58 @@
+# AGENTS.plan: claude9, the h9 machine Claude Code runs in. What this file
+# doesn't name, the machine doesn't reach.
+#
+#   go run . build claude9     build the Linux root below, in .vm/
+#   go run . run claude9       start the machine: h9 --plan on this file
+#   go run . print claude9     this plan in full, and what h9 builds from it
+#
+# h9 resolves relative paths from the directory it runs in: the top of the
+# repository, two above this file.
+# A word that starts with # starts a comment, so '#L:up' is quoted.
+
+# The Linux root, #L: Alpine, then the layer build.plan installs Claude Code
+# in, both read-only, then a layer in memory that takes every write to the
+# root and ends with the machine.
+dir ./.vm/alpine:#L:ro
+dir ./.vm/claude9/layer:#L:ro
+tmp '#L:up'
+
+# /root, Claude's home, on the host: its login, settings, and sessions
+# outlive the machine. It is mounted beside the Linux root and bound over
+# /root: mounted in the root, its writes too would go to the layer in memory.
+dir ./.vm/claude9/home:/mnt/home:rw
+bind /mnt/home:#L/root:c
+
+# The files to work with: this repository, at /mnt/term/cwd.
+cwd . rw
+
+# Read-only in it: what would change a machine, the schematics and the roots
+# built from them, and what git on the host runs or obeys.
+allow read ./schematics
+allow read ./.vm
+allow read ./.git/hooks
+allow read ./.git/config
+
+# Hidden from it, whether or not it exists. `go run . run` hides more: what
+# .vm/ holds of every other schematic.
+deny read ./.env
+
+# The network: outbound only, to Claude's API and sign-in. Any other name
+# doesn't resolve. A line more reaches a host more:
+#   netallow tcp!github.com!443
+net outbound
+netallow tcp!api.anthropic.com!443
+netallow tcp!claude.ai!443
+netallow tcp!platform.claude.com!443
+
+# Limits. A timeout would end the whole machine, so there is none.
+memory 4G
+
+# The environment: only these lines, since h9 imports nothing from the
+# host. `go run . run` adds the terminal's TERM and the variables the
+# credentials file names.
+env TERM=xterm-256color
+env LANG=C.UTF-8
+env TMPDIR=/tmp
+env DISABLE_AUTOUPDATER=1
+
+run claude
