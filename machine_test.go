@@ -86,6 +86,7 @@ memory 1G
 run sh
 
 # hypercube
+deny read ./HYPERCUBE.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 deny read ./.git
@@ -173,6 +174,7 @@ env LANG=C.UTF-8
 run claude
 
 # hypercube
+deny read ./HYPERCUBE.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 deny read ./.git
@@ -207,6 +209,7 @@ netallow tcp!proxy.golang.org!443
 env LANG=en_US.UTF-8
 
 # hypercube
+deny read ./HYPERCUBE.star
 allow read ./AGENTS.plan
 allow read ./build.plan
 allow read ./.git/hooks
@@ -315,7 +318,7 @@ func TestCli(t *testing.T) {
 	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
 	want := "in " + project + "\narguments: --plan /dev/fd/3 -- sh -c true --help\n" +
 		"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.vm/alpine:#L:ro'\nrun sh\n\n" +
-		"# hypercube\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
+		"# hypercube\ndeny read ./HYPERCUBE.star\ndeny read ./AGENTS.plan\ndeny read ./build.plan\ndeny read ./.git\nenv TERM=vt100\n"
 	for _, c := range []struct {
 		self string
 		args []string
@@ -389,4 +392,85 @@ func TestCheckSchematic(t *testing.T) {
 	if err := checkSchematic(dir, "missing"); err == nil || !strings.Contains(err.Error(), "x9") {
 		t.Errorf("the error for a missing schematic doesn't name the ones there are: %v", err)
 	}
+}
+
+// A project whose lines are a Starlark file: what it says goes on the
+// schematic's machine, over the project's layer, which its build steps
+// make; the file is guarded as the plan files are; and the layer is to be
+// built again when the file changes.
+func TestProjectCubePlan(t *testing.T) {
+	dir := top(t, "x9", "dir ./.vm/alpine:#L:ro\nmemory 4G\nrun claude\n", "")
+	writeFile(t, filepath.Join(dir, vmDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const src = `cube(memory = "8G", env = {"GOPROXY": "off"}, build = [sh("sh ./setup.sh")], build_net = ["proxy.golang.org"])`
+	writeFile(t, filepath.Join(project, projectCubeFile), src, 0o644)
+	m := &machine{h9: "h9", top: dir, dir: project, name: "x9", env: func(string) string { return "" }}
+	p, err := m.plan(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.ToPlan()
+	if want := "# schematics/x9/AGENTS.plan\n" +
+		"dir '" + dir + "/.vm/alpine:#L:ro'\n" + `
+# hypercube
+dir './.vm/x9/project:#L:ro'
+
+# schematics/x9/AGENTS.plan
+run claude
+
+# HYPERCUBE.star
+memory 8G
+env GOPROXY=off
+
+# hypercube
+allow read ./HYPERCUBE.star
+deny read ./AGENTS.plan
+deny read ./build.plan
+deny read ./.git
+`; err != nil || got != want {
+		t.Errorf("the plan of a project with %s is, %v:\n%s\nnot:\n%s", projectCubeFile, err, got, want)
+	}
+
+	p, err = m.projectPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = p.ToPlan()
+	if want := "\n# HYPERCUBE.star\nnetallow tcp!proxy.golang.org!443\nrun /bin/sh -euc "; err != nil || !strings.Contains(got, want) || !strings.Contains(got, " build 'sh ./setup.sh'\n") {
+		t.Errorf("the plan that builds the project's layer is, %v:\n%s\nwith no %q", err, got, want)
+	}
+
+	wants, err := m.projectWants()
+	if err != nil || !strings.HasPrefix(wants, projectCubeFile+" ") {
+		t.Fatalf("the project's layer wants %q, %v", wants, err)
+	}
+	writeFile(t, m.vm(projectStamp), wants, 0o644)
+	if err := m.ready(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, projectCubeFile), src+"\n# changed\n", 0o644)
+	m.projectEvaluated = nil
+	if err := m.ready(); err == nil || !strings.Contains(err.Error(), "older") {
+		t.Errorf("after a change to %s, ready: %v", projectCubeFile, err)
+	}
+
+	// With no build steps, the project has no layer.
+	writeFile(t, filepath.Join(project, projectCubeFile), `cube(env = {"A": "1"})`, 0o644)
+	m.projectEvaluated = nil
+	if wants, err := m.projectWants(); wants != "" || err != nil {
+		t.Errorf("a project's file with no steps wants a layer: %q, %v", wants, err)
+	}
+	if p, _ := m.plan(false); strings.Contains(must(p.ToPlan()), projectDir) {
+		t.Errorf("with no steps, the plan mounts a layer of the project's:\n%s", must(p.ToPlan()))
+	}
+}
+
+func must(s string, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return s
 }

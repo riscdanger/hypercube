@@ -24,9 +24,17 @@ import (
 //
 // The file computes and no more: Starlark gives it no files, network,
 // clock, or environment, and it ends within maxSteps.
+//
+// A project's own lines can be a Starlark file too, projectCubeFile, in
+// place of its AGENTS.plan and build.plan: one call of cube(), with the
+// same arguments, every one of them optional, but no credentials: a project
+// gets none of the host's variables. What it says goes on the schematic's
+// machine, and its build steps build the project's layer over the
+// harness's, in the project.
 const (
-	cubeExt  = ".star"
-	maxSteps = 1_000_000
+	cubeExt         = ".star"
+	projectCubeFile = "HYPERCUBE.star"
+	maxSteps        = 1_000_000
 )
 
 // cubeFile returns the path of the Starlark file of the schematic called
@@ -40,6 +48,7 @@ type cube struct {
 	machine     plans.Builder // the machine the harness runs in
 	build       plans.Builder // the machine that builds its layer
 	credentials []string      // the host's variables the machine gets
+	layered     bool          // whether it builds a layer: a project's may not
 }
 
 // A step is one of a cube's build: a shell command, on one line, and the
@@ -76,16 +85,53 @@ func (m *machine) cube() (*cube, error) {
 	return m.evaluated, err
 }
 
+// projectCube returns what the project's projectCubeFile says, or nil when
+// it has none and its lines, if any, are plan files.
+func (m *machine) projectCube() (*cube, error) {
+	if m.projectEvaluated != nil {
+		return m.projectEvaluated, nil
+	}
+	src, err := os.ReadFile(filepath.Join(m.dir, projectCubeFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{planFile, buildPlanFile} {
+		if _, err := os.Lstat(filepath.Join(m.dir, name)); err == nil {
+			return nil, fmt.Errorf("%s has both %s and %s: a project's lines are one or the other",
+				filepath.Base(m.dir), projectCubeFile, name)
+		}
+	}
+	m.projectEvaluated, err = evalProjectCube(src)
+	return m.projectEvaluated, err
+}
+
 // evalCube runs the cubeFile of the schematic called name.
 func evalCube(name string, src []byte) (*cube, error) {
 	file := cubeFile(name)
+	return evalStarlark(file, src, func(s *spec) (*cube, error) { return newCube(name, file, s) })
+}
+
+// evalProjectCube runs a project's projectCubeFile.
+func evalProjectCube(src []byte) (*cube, error) {
+	return evalStarlark(projectCubeFile, src, func(s *spec) (*cube, error) { return newProjectCube(projectCubeFile, s) })
+}
+
+// evalStarlark runs file, whose one call of cube() plan turns into plans.
+func evalStarlark(file string, src []byte, plan func(*spec) (*cube, error)) (*cube, error) {
 	var made *cube
+	project := file == projectCubeFile
 	define := func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		if made != nil {
-			return nil, errors.New("cube: called twice, and a schematic is one machine")
+			return nil, errors.New("cube: called twice, and a file of cubes is one machine")
 		}
-		var err error
-		made, err = newCube(name, file, b.Name(), args, kwargs)
+		s, err := parseSpec(b.Name(), args, kwargs, project)
+		if err != nil {
+			return nil, err
+		}
+		made, err = plan(s)
 		return starlark.None, err
 	}
 	thread := &starlark.Thread{
@@ -112,45 +158,143 @@ func evalCube(name string, src []byte) (*cube, error) {
 	return made, nil
 }
 
-// newCube is cube(run, net, env, memory, credentials, plan, build,
-// build_net): the plans of the schematic called name, its lines from file
-// and the rest from hypercube.
-func newCube(name, file, fn string, args starlark.Tuple, kwargs []starlark.Tuple) (*cube, error) {
+// A spec is the arguments of cube(), checked.
+type spec struct {
+	run         []string    // the program, or none
+	hosts       []string    // net, as patterns
+	env         [][2]string // in the order the dict has them
+	memory      string      // "" when not given
+	credentials []string    // the host's variables' names
+	extra       string      // plan, its lines
+	steps       []step      // build
+	buildHosts  []string    // build_net, as patterns
+}
+
+// parseSpec reads cube(run, net, env, memory, credentials, plan, build,
+// build_net). In a project's file every argument may be left out, and
+// credentials can't be given: a project gets none of the host's
+// variables.
+func parseSpec(fn string, args starlark.Tuple, kwargs []starlark.Tuple, project bool) (*spec, error) {
 	var run, net, credentials, build, buildNet *starlark.List
 	var env *starlark.Dict
-	memory, extra := "4G", ""
+	var memory, extra string
 	if len(args) > 0 {
 		return nil, errors.New("cube: takes arguments by name only")
 	}
-	if err := starlark.UnpackArgs(fn, args, kwargs, "run", &run, "net?", &net, "env?", &env, "memory?", &memory,
+	runArg := "run"
+	if project {
+		runArg = "run?"
+	}
+	if err := starlark.UnpackArgs(fn, args, kwargs, runArg, &run, "net?", &net, "env?", &env, "memory?", &memory,
 		"credentials?", &credentials, "plan?", &extra, "build?", &build, "build_net?", &buildNet); err != nil {
 		return nil, err
 	}
-	prog, err := stringList("run", run)
-	if err != nil {
+	s := &spec{memory: memory, extra: extra}
+	var err error
+	if s.run, err = stringList("run", run); err != nil {
 		return nil, err
 	}
-	hosts, err := patterns("net", net)
-	if err != nil {
+	if run != nil && len(s.run) == 0 {
+		return nil, errors.New("cube: run needs a program")
+	}
+	if s.hosts, err = patterns("net", net); err != nil {
 		return nil, err
 	}
-	buildHosts, err := patterns("build_net", buildNet)
-	if err != nil {
+	if s.buildHosts, err = patterns("build_net", buildNet); err != nil {
 		return nil, err
 	}
-	c := &cube{}
-	if c.credentials, err = stringList("credentials", credentials); err != nil {
+	if s.credentials, err = stringList("credentials", credentials); err != nil {
 		return nil, err
 	}
-	for _, n := range c.credentials {
+	if project && credentials != nil {
+		return nil, fmt.Errorf("cube: credentials: a project's %s gets none of the host's variables; a schematic names them", projectCubeFile)
+	}
+	for _, n := range s.credentials {
 		if !isEnvName(n) {
 			return nil, fmt.Errorf("cube: credentials: %q is no variable's name", n)
 		}
 	}
-	own, err := plans.Parse(file+", plan", extra)
+	if env != nil {
+		for _, item := range env.Items() {
+			k, ok := starlark.AsString(item[0])
+			v, ok2 := starlark.AsString(item[1])
+			if !ok || !ok2 {
+				return nil, fmt.Errorf("cube: env: %s: %s is not a string and a string", item[0], item[1])
+			}
+			s.env = append(s.env, [2]string{k, v})
+		}
+	}
+	if build != nil {
+		for i := range build.Len() {
+			st, ok := build.Index(i).(step)
+			if !ok {
+				return nil, fmt.Errorf("cube: build: %s is a %s, not a step: fetch(), apk() or sh()", build.Index(i), build.Index(i).Type())
+			}
+			s.steps = append(s.steps, st)
+		}
+	}
+	return s, nil
+}
+
+// network returns p with the machine's network: none, without hosts, and
+// else the hosts alone, from file, with what musl needs to look their
+// names up.
+func network(p plans.Builder, hosts []string, file string) plans.Builder {
+	if len(hosts) == 0 {
+		// Outbound with no netallow line is every host.
+		return p.Net("none")
+	}
+	// musl finds the machine's address families by connecting a UDP
+	// socket to port 65535 of each loopback, which sends nothing.
+	// Refused, a name's lookup fails.
+	return p.Net("outbound").NetAllow("udp!127.0.0.1!65535", "udp!::1!65535").
+		From(file).NetAllow(hosts...)
+}
+
+// withEnv returns p with the spec's variables.
+func (s *spec) withEnv(p plans.Builder) plans.Builder {
+	for _, kv := range s.env {
+		p = p.Env(kv[0], kv[1])
+	}
+	return p
+}
+
+// buildRun returns b with the network the steps need, beyond what it
+// allows already, and a run line that runs them: each a shell of its own,
+// and the first to fail ends the build.
+func (s *spec) buildRun(b plans.Builder, allowed ...string) plans.Builder {
+	script := []string{"/bin/sh", "-euc", `for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done`, "build"}
+	seen := map[string]bool{}
+	for _, n := range allowed {
+		seen[n] = true
+	}
+	allow := func(patterns []string) {
+		for _, n := range patterns {
+			if !seen[n] {
+				seen[n] = true
+				b = b.NetAllow(n)
+			}
+		}
+	}
+	for _, st := range s.steps {
+		script = append(script, st.command)
+		allow(st.net)
+	}
+	allow(s.buildHosts)
+	return b.Run(script...)
+}
+
+// newCube is the plans of the schematic called name, its lines from file
+// and the rest from hypercube.
+func newCube(name, file string, s *spec) (*cube, error) {
+	if s.memory == "" {
+		s.memory = "4G"
+	}
+	own, err := plans.Parse(file+", plan", s.extra)
 	if err != nil {
 		return nil, err
 	}
+	c := &cube{credentials: s.credentials, layered: true}
 
 	// The machine. Its root is Alpine and the harness's layer, read-only,
 	// under a layer in memory that ends with it. /root is the project's
@@ -169,28 +313,8 @@ func newCube(name, file, fn string, args starlark.Tuple, kwargs []starlark.Tuple
 		Env("TERM", "xterm-256color").
 		Env("LANG", "C.UTF-8").
 		Env("TMPDIR", "/tmp")
-	if len(hosts) == 0 {
-		// Outbound with no netallow line is every host.
-		p = p.Net("none")
-	} else {
-		// musl finds the machine's address families by connecting a UDP
-		// socket to port 65535 of each loopback, which sends nothing.
-		// Refused, a name's lookup fails.
-		p = p.Net("outbound").NetAllow("udp!127.0.0.1!65535", "udp!::1!65535").
-			From(file).NetAllow(hosts...)
-	}
-	p = p.From(file).Memory(memory)
-	if env != nil {
-		for _, item := range env.Items() {
-			k, ok := starlark.AsString(item[0])
-			v, ok2 := starlark.AsString(item[1])
-			if !ok || !ok2 {
-				return nil, fmt.Errorf("cube: env: %s: %s is not a string and a string", item[0], item[1])
-			}
-			p = p.Env(k, v)
-		}
-	}
-	c.machine = p.Run(prog...).Layer(own)
+	p = s.withEnv(network(p, s.hosts, file).From(file).Memory(s.memory))
+	c.machine = p.Run(s.run...).Layer(own)
 	if _, err := c.machine.ToPlan(); err != nil {
 		return nil, err
 	}
@@ -207,31 +331,44 @@ func newCube(name, file, fn string, args starlark.Tuple, kwargs []starlark.Tuple
 		Timeout("30m").
 		Env("HOME", "/tmp").
 		From(file)
-	// Each step is a shell of its own, and the first to fail ends the build.
-	script := []string{"/bin/sh", "-euc", `for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done`, "build"}
-	allowed := map[string]bool{alpinePackages: true}
-	allow := func(patterns []string) {
-		for _, n := range patterns {
-			if !allowed[n] {
-				allowed[n] = true
-				b = b.NetAllow(n)
-			}
-		}
-	}
-	if build != nil {
-		for i := range build.Len() {
-			s, ok := build.Index(i).(step)
-			if !ok {
-				return nil, fmt.Errorf("cube: build: %s is a %s, not a step: fetch(), apk() or sh()", build.Index(i), build.Index(i).Type())
-			}
-			script = append(script, s.command)
-			allow(s.net)
-		}
-	}
-	allow(buildHosts)
-	c.build = b.Run(script...)
+	c.build = s.buildRun(b, alpinePackages)
 	_, err = c.build.ToPlan()
 	return c, err
+}
+
+// newProjectCube is what a project's file adds to the plans of a harness's
+// machine and to the plan that builds the project's layer: only the lines
+// of what it gives, all from file. A project with no build steps has no
+// layer.
+func newProjectCube(file string, s *spec) (*cube, error) {
+	c := &cube{layered: len(s.steps) > 0}
+	p := plans.New().From(file)
+	if len(s.hosts) > 0 {
+		p = network(p, s.hosts, file)
+	}
+	if s.memory != "" {
+		p = p.Memory(s.memory)
+	}
+	p = s.withEnv(p)
+	if len(s.run) > 0 {
+		p = p.Run(s.run...)
+	}
+	own, err := plans.Parse(file+", plan", s.extra)
+	if err != nil {
+		return nil, err
+	}
+	c.machine = p.Layer(own)
+	if _, err := c.machine.ToPlan(); err != nil {
+		return nil, err
+	}
+	if c.layered {
+		// projectPlan allows Alpine's packages already.
+		c.build = s.buildRun(plans.New().From(file), alpinePackages)
+		if _, err := c.build.ToPlan(); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -292,7 +429,8 @@ func apkStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwarg
 	return newStep(b, command.String(), hosts...)
 }
 
-// shStep is sh(command): a line of shell, in schematics/.
+// shStep is sh(command): a line of shell, in schematics/, or in the project
+// for a project's file.
 func shStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var command string
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "command", &command); err != nil {
@@ -304,7 +442,7 @@ func shStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs
 // newStep refuses a newline, which a plan's line can't hold.
 func newStep(b *starlark.Builtin, command string, net ...string) (starlark.Value, error) {
 	if strings.ContainsAny(command, "\r\n") {
-		return nil, fmt.Errorf("%s: a step is one line: put a longer script in a file of %s/, and run it with sh(\"sh ./FILE\")", b.Name(), schematicsDir)
+		return nil, fmt.Errorf("%s: a step is one line: put a longer script in a file beside the cube's, and run it with sh(\"sh ./FILE\")", b.Name())
 	}
 	return step{command, net}, nil
 }

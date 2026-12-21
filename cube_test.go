@@ -182,3 +182,79 @@ func TestCubeBuild(t *testing.T) {
 		}
 	})
 }
+
+// A project's file adds only the lines of what it gives, all from it, and
+// its build steps are the run line of the machine that builds its layer.
+func TestProjectCube(t *testing.T) {
+	c, err := evalProjectCube([]byte(`
+cube(
+    net = ["proxy.example.com"],
+    env = {"A": "1"},
+    memory = "8G",
+    plan = "allow read ./locked\n",
+    build = [sh("make"), fetch("https://dl.example.com/x", to = "/x", sha256 = "` + strings.Repeat("0", 64) + `")],
+    build_net = ["dl.example.com", "tcp!git.example.com!22"],
+)`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.layered || c.credentials != nil {
+		t.Errorf("layered %v, credentials %q", c.layered, c.credentials)
+	}
+	machine, err := c.machine.ToPlan()
+	if want := `# HYPERCUBE.star
+net outbound
+netallow udp!127.0.0.1!65535
+netallow udp!::1!65535
+netallow tcp!proxy.example.com!443
+memory 8G
+env A=1
+
+# HYPERCUBE.star, plan
+allow read ./locked
+`; err != nil || machine != want {
+		t.Errorf("the project's machine lines are, %v:\n%s\nnot:\n%s", err, machine, want)
+	}
+	build, err := c.build.ToPlan()
+	if want := `# HYPERCUBE.star
+netallow tcp!dl.example.com!443
+netallow tcp!git.example.com!22
+run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build make 'mkdir -p / && wget -q -O /x https://dl.example.com/x && echo ''` + strings.Repeat("0", 64) + `  /x'' | sha256sum -c -'
+`; err != nil || build != want {
+		t.Errorf("the project's build lines are, %v:\n%s\nnot:\n%s", err, build, want)
+	}
+
+	// Every argument may be left out, and with no steps there is no layer.
+	c, err = evalProjectCube([]byte(`cube(run = ["sh"])`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine, _ := c.machine.ToPlan(); c.layered || machine != "# HYPERCUBE.star\nrun sh\n" {
+		t.Errorf("a project's file with run alone: layered %v, lines:\n%s", c.layered, machine)
+	}
+
+	for src, want := range map[string]string{
+		`cube(credentials = ["A"])`: "credentials",
+		`cube(run = [])`:            "run needs a program",
+		`cube(["sh"])`:              "by name",
+		``:                          "no call of cube()",
+	} {
+		if _, err := evalProjectCube([]byte(src)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
+		}
+	}
+}
+
+// A project's lines are its Starlark file or its plan files, never both.
+func TestProjectCubeOrPlans(t *testing.T) {
+	dir := top(t, "x9", "run sh\n", "")
+	for _, name := range []string{planFile, buildPlanFile} {
+		project := t.TempDir()
+		writeFile(t, filepath.Join(project, projectCubeFile), `cube(env = {"A": "1"})`, 0o644)
+		writeFile(t, filepath.Join(project, name), "env B=2\n", 0o644)
+		m := &machine{top: dir, dir: project, name: "x9", env: func(string) string { return "" }}
+		if _, err := m.plan(false); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("a project with %s and %s: %v", projectCubeFile, name, err)
+		}
+	}
+}

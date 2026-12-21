@@ -9,11 +9,11 @@
 // AGENTS.plan and build.plan.
 //
 // A project is the directory the program is run in, the one a machine
-// works on. Its own AGENTS.plan, when it has one, is lines on top of the
-// schematic's, and its build.plan builds a layer of its own on the
-// harness's. This package builds the roots (build.go), puts the plans
-// together (package plans), and starts h9 on them. Its Command is the
-// program, cmd/hypercube.
+// works on. Its HYPERCUBE.star (cube.go), or else its AGENTS.plan, is lines
+// on top of the schematic's, and that file's build steps, or else its
+// build.plan, build a layer of its own on the harness's. This package
+// builds the roots (build.go), puts the plans together (package plans), and
+// starts h9 on them. Its Command is the program, cmd/hypercube.
 package hypercube
 
 import (
@@ -46,7 +46,7 @@ const (
 	baseDir      = "alpine"
 	layerDir     = "layer"         // the harness, installed by the schematic's build.plan
 	stampFile    = "built"         // made when a build of layerDir ends well
-	projectDir   = "project"       // the project's layer, built by its build.plan
+	projectDir   = "project"       // the project's layer, built by its HYPERCUBE.star or build.plan
 	projectStamp = "project.built" // what projectDir was built from
 	homeDir      = "home"          // the machine's /root
 
@@ -156,7 +156,8 @@ type machine struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 
-	evaluated *cube // the schematic's cubeFile, once cube has run it
+	evaluated        *cube // the schematic's cubeFile, once cube has run it
+	projectEvaluated *cube // the project's projectCubeFile, once projectCube has run it
 }
 
 // file returns the path of a file of a schematic that is a directory.
@@ -271,9 +272,9 @@ func (m *machine) buildPlan() (plans.Builder, error) {
 }
 
 // plan returns the machine's plan, a layer at a time: the schematic's
-// own; the project's layer of the root, when its build.plan makes
-// one; the project's AGENTS.plan; and what no file can say, the guards,
-// the terminal's variables and, with secrets, the credentials.
+// own; the project's layer of the root, when it has one; the project's
+// lines; and what no file can say, the guards, the terminal's variables
+// and, with secrets, the credentials.
 func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	p, err := m.harnessPlan()
 	if err != nil {
@@ -289,8 +290,8 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 		// After the harness's layer, so over it.
 		p = p.Dir(m.kept(projectDir), "#L", plans.RO)
 	}
-	own, err := readPlan(filepath.Join(m.dir, planFile), planFile)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	own, err := m.projectLines()
+	if err != nil {
 		return p, err
 	}
 	if p, err = m.hidden(m.guarded(p.Layer(own).From(added))); err != nil {
@@ -323,6 +324,23 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 		}
 	}
 	return p, nil
+}
+
+// projectLines returns what the project adds to the machine's plan: what
+// its projectCubeFile makes, else its AGENTS.plan, else nothing.
+func (m *machine) projectLines() (plans.Builder, error) {
+	c, err := m.projectCube()
+	if err != nil {
+		return plans.Builder{}, err
+	}
+	if c != nil {
+		return c.machine, nil
+	}
+	own, err := readPlan(filepath.Join(m.dir, planFile), planFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return plans.Builder{}, nil
+	}
+	return own, err
 }
 
 // rooted returns p with the roots every project shares named by their
@@ -361,6 +379,7 @@ func (m *machine) guarded(p plans.Builder) plans.Builder {
 			p = p.DenyRead("./" + name)
 		}
 	}
+	guard(projectCubeFile)
 	guard(planFile)
 	guard(buildPlanFile)
 	if isDir(filepath.Join(m.dir, ".git")) {
@@ -468,7 +487,7 @@ func (m *machine) ready() error {
 	case err != nil:
 		return err
 	case string(got) != wants:
-		return fmt.Errorf("%s's layer on %s is older than its %s, or than %s's layer: hypercube build %s", project, m.name, buildPlanFile, m.name, m.name)
+		return fmt.Errorf("%s's layer on %s is older than its %s or %s, or than %s's layer: hypercube build %s", project, m.name, projectCubeFile, buildPlanFile, m.name, m.name)
 	}
 	return nil
 }

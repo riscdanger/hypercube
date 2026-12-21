@@ -95,19 +95,17 @@ func scratch(t *testing.T, name string) *machine {
 	}
 	layer, project := filepath.Join(vmDir, name, layerDir, "etc"), filepath.Join(vmDir, name, projectDir, "etc")
 	for file, data := range map[string]string{
-		planFile:                              repoFile(t, planFile),
-		buildPlanFile:                         repoFile(t, buildPlanFile),
-		"build.sh":                            repoFile(t, "build.sh"),
-		filepath.Join(layer, harnessFile):     "from the harness\n",
-		filepath.Join(layer, bothFile):        "from the harness\n",
-		filepath.Join(project, projectFile):   "from the project\n",
-		filepath.Join(project, bothFile):      "from the project\n",
-		filepath.Join(vmDir, name, stampFile): "2026-01-01T00:00:00Z\n",
-		"file.txt":                            "a file of the repository\n",
-		".env":                                "SECRET=1\n",
-		".git/HEAD":                           "ref: refs/heads/main\n",
-		".git/config":                         gitConfig,
-		".git/hooks/pre-push.sample":          "#!/bin/sh\n",
+		projectCubeFile:                                  repoFile(t, projectCubeFile),
+		filepath.Join(layer, harnessFile):                "from the harness\n",
+		filepath.Join(layer, bothFile):                   "from the harness\n",
+		filepath.Join(project, projectFile):              "from the project\n",
+		filepath.Join(project, bothFile):                 "from the project\n",
+		filepath.Join(vmDir, name, stampFile):            "2026-01-01T00:00:00Z\n",
+		"file.txt":                                       "a file of the repository\n",
+		".env":                                           "SECRET=1\n",
+		".git/HEAD":                                      "ref: refs/heads/main\n",
+		".git/config":                                    gitConfig,
+		".git/hooks/pre-push.sample":                     "#!/bin/sh\n",
 		filepath.Join(vmDir, baseDir, "etc", baseFile):   "from the base\n",
 		filepath.Join(vmDir, neighbor, homeDir, "token"): "the neighbor's login\n",
 	} {
@@ -254,16 +252,15 @@ func TestPlanFiles(t *testing.T) {
 			{false, "mv " + schematicsDir + " moved"},
 			{false, "mkdir " + schematicsDir + "/new9"},
 
-			// The project's own plans, which hypercube guards, and what its
-			// build.plan runs, which its AGENTS.plan does.
-			{true, "cat " + planFile + " " + buildPlanFile + " build.sh"},
-			{false, "echo x >> " + planFile},
-			{false, "rm " + planFile},
-			{false, "echo evil > new.plan && mv new.plan " + planFile},
-			{false, "mv " + planFile + " moved.plan"},
-			{false, "echo x >> " + buildPlanFile},
-			{false, "rm " + buildPlanFile},
-			{false, "echo x >> build.sh"},
+			// The project's own file, which hypercube guards, and the plan
+			// files it is in place of, which no machine makes.
+			{true, "cat " + projectCubeFile},
+			{false, "echo x >> " + projectCubeFile},
+			{false, "rm " + projectCubeFile},
+			{false, "echo evil > new.star && mv new.star " + projectCubeFile},
+			{false, "mv " + projectCubeFile + " moved.star"},
+			{false, "echo 'run sh' > " + planFile},
+			{false, "echo 'run sh' > " + buildPlanFile},
 
 			// The roots built from them.
 			{false, "echo x > " + vmDir + "/" + baseDir + "/new"},
@@ -312,9 +309,9 @@ func TestPlanFiles(t *testing.T) {
 			filepath.Join(vmDir, m.name, layerDir, "root", "note"):       "",
 			filepath.Join(vmDir, m.name, projectDir, "root", "note"):     "",
 			filepath.Join(vmDir, m.name, projectDir, "etc", "new"):       "",
-			planFile:      repoFile(t, planFile),
-			buildPlanFile: repoFile(t, buildPlanFile),
-			"build.sh":    repoFile(t, "build.sh"),
+			projectCubeFile: repoFile(t, projectCubeFile),
+			planFile:        "",
+			buildPlanFile:   "",
 			filepath.Join(vmDir, baseDir, "etc", baseFile):       "from the base\n",
 			filepath.Join(vmDir, baseDir, "etc", "new"):          "",
 			filepath.Join(vmDir, m.name, layerDir, "etc", "new"): "",
@@ -479,15 +476,15 @@ func TestPrint(t *testing.T) {
 				"# " + added + "\ndir ",
 				"\n# " + harness + "\nnetallow ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
-				"\n# " + planFile + "\nallow read ./" + schematicsDir + "\n",
-				"\n# " + added + "\nallow read ./" + planFile + "\nallow read ./" + buildPlanFile + "\n",
+				"\n# " + projectCubeFile + ", plan\nallow read ./" + schematicsDir + "\n",
+				"\n# " + added + "\nallow read ./" + projectCubeFile + "\ndeny read ./" + planFile + "\ndeny read ./" + buildPlanFile + "\n",
 				"\ndeny read ./" + vmDir + "/" + neighbor + "\n",
 			},
 			{layers: true, harnessBuild: true}: {"# " + added + "\ndir ", "\n# " + harness + "\n"},
 			{layers: true, projectBuild: true}: {
 				"# " + added + "\ndir ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:up") + "\n",
-				"\n# " + buildPlanFile + "\n",
+				"\n# " + projectCubeFile + "\nnetallow ",
 			},
 		} {
 			var out bytes.Buffer
@@ -668,6 +665,66 @@ func TestProject(t *testing.T) {
 	})
 }
 
+// A project apart from hypercube's directory, whose lines are a Starlark
+// file: its build steps run in the project, each a shell of its own, and
+// build its layer over the schematic's; what else it says goes on the
+// schematic's machine; and the file is read-only there.
+func TestProjectCubeBuild(t *testing.T) {
+	each(t, func(t *testing.T, top *machine) {
+		const src = `cube(
+    env = {"PROJECT": "made"},
+    plan = "allow read ./locked\n",
+    build = [
+        sh("cat work.txt > /etc/` + projectFile + `"),
+        sh("sh ./setup.sh"),
+    ],
+)
+`
+		m := project(t, top, map[string]string{
+			projectCubeFile: src,
+			"setup.sh":      "echo built by the project > /etc/" + bothFile + "\n",
+			"locked/file":   "read-only\n",
+		})
+		if err := m.ready(); err == nil || !strings.Contains(err.Error(), "isn't built") {
+			t.Fatalf("with no layer built for the project, ready: %v", err)
+		}
+		var said bytes.Buffer
+		m.stdout, m.stderr = &said, &said
+		if err := m.buildProject(deadline(t), false); err != nil {
+			t.Fatalf("the project's build: %v\n%s", err, &said)
+		}
+		if err := m.ready(); err != nil {
+			t.Fatal(err)
+		}
+		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+			{true, "grep -q 'a file of the project' /etc/" + projectFile},
+			{true, "grep -q 'built by the project' /etc/" + bothFile},
+			{true, "cat /etc/" + harnessFile},
+			{true, "test \"$PROJECT\" = made"},
+			{true, "cat locked/file"},
+			{false, "echo x > locked/new"},
+			{true, "cat " + projectCubeFile},
+			{false, "echo x >> " + projectCubeFile},
+			{false, "echo evil > new.star && mv new.star " + projectCubeFile},
+			{false, "echo 'run sh' > " + planFile},
+			{false, "echo 'run sh' > " + buildPlanFile},
+		})
+		if got := hostFile(t, m, projectCubeFile); got != src {
+			t.Errorf("on the host, %s holds %q", projectCubeFile, got)
+		}
+
+		// A step that fails ends the build, and leaves no layer to run on.
+		writeFile(t, filepath.Join(m.dir, projectCubeFile), `cube(build = [sh("false"), sh("echo x > /etc/`+bothFile+`")])`, 0o644)
+		m.projectEvaluated = nil
+		if err := m.buildProject(deadline(t), false); err == nil {
+			t.Errorf("a build with a step that fails ends well:\n%s", &said)
+		}
+		if err := m.ready(); err == nil {
+			t.Error("after a build that failed, the machine is ready")
+		}
+	})
+}
+
 // A bare directory is a project too: its machine is the schematic's, on
 // that directory. The machine makes there no plan and no repository, which
 // would be the next machine's, or the host's git's, to obey.
@@ -692,6 +749,8 @@ func TestBareProject(t *testing.T) {
 			{false, "ln -s work.txt " + planFile},
 			{false, "echo 'run sh' > " + buildPlanFile},
 			{false, "mkdir " + buildPlanFile},
+			{false, "echo 'cube(run = [\"sh\"])' > " + projectCubeFile},
+			{false, "mkdir " + projectCubeFile},
 			{false, "mkdir .git"},
 			{false, "echo x > .git"},
 			{false, "echo x > " + vmDir + "/new"},

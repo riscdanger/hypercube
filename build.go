@@ -165,15 +165,16 @@ const alpinePackages = "tcp!dl-cdn.alpinelinux.org!443"
 // layer. Its root is the harness's, read-only, under the project's layer,
 // which takes the build's writes. The project is its working directory,
 // read-only, and its network is Alpine's packages. The lines of the
-// project's build.plan are added: a run line, and what else the build
-// needs.
+// project's HYPERCUBE.star or build.plan are added: a run line, and what
+// else the build needs.
 func (m *machine) projectPlan() (plans.Builder, error) {
-	own, err := readPlan(filepath.Join(m.dir, buildPlanFile), buildPlanFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return own, fmt.Errorf("%s has no %s: nothing builds a layer for it", filepath.Base(m.dir), buildPlanFile)
-	}
+	file, own, err := m.projectBuild()
 	if err != nil {
 		return own, err
+	}
+	if file == "" {
+		return own, fmt.Errorf("%s has no %s with build steps, and no %s: nothing builds a layer for it",
+			filepath.Base(m.dir), projectCubeFile, buildPlanFile)
 	}
 	if strings.Contains(m.top, ":") {
 		return own, fmt.Errorf("hypercube is in %s, and a plan's dir line can't name a path with a ':'", m.top)
@@ -193,14 +194,15 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 }
 
 // projectWants returns what the stamp of the project's layer holds when
-// the layer is the one to run on: the project's build.plan, by its hash,
+// the layer is the one to run on: the file that builds it, by its hash,
 // and the build of the harness's layer it sits on. It is "" for a project
-// with no build.plan, which has no layer.
+// that builds none, which has no layer.
 func (m *machine) projectWants() (string, error) {
-	plan, err := os.ReadFile(filepath.Join(m.dir, buildPlanFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+	file, _, err := m.projectBuild()
+	if err != nil || file == "" {
+		return "", err
 	}
+	plan, err := os.ReadFile(filepath.Join(m.dir, file))
 	if err != nil {
 		return "", err
 	}
@@ -208,14 +210,39 @@ func (m *machine) projectWants() (string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	return fmt.Sprintf("%s %x on %s of %s\n", buildPlanFile, sha256.Sum256(plan), m.name, strings.TrimSpace(string(harness))), nil
+	return fmt.Sprintf("%s %x on %s of %s\n", file, sha256.Sum256(plan), m.name, strings.TrimSpace(string(harness))), nil
 }
 
-// buildProject builds the project's layer, when the project has a
-// build.plan: projectPlan, run on an empty projectDir. It builds again
-// when the build.plan has changed, when the harness's layer has been
-// built again, or under force. What the build.plan runs is not looked at:
-// after a change to a script of its, force.
+// projectBuild returns the file that builds the project's layer, and the
+// lines it adds to projectPlan: its projectCubeFile, when that has build
+// steps, else its build.plan. The file is "" for a project with neither,
+// which has no layer.
+func (m *machine) projectBuild() (string, plans.Builder, error) {
+	c, err := m.projectCube()
+	if err != nil {
+		return "", plans.Builder{}, err
+	}
+	if c != nil {
+		if !c.layered {
+			return "", plans.Builder{}, nil
+		}
+		return projectCubeFile, c.build, nil
+	}
+	own, err := readPlan(filepath.Join(m.dir, buildPlanFile), buildPlanFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", own, nil
+	}
+	if err != nil {
+		return "", own, err
+	}
+	return buildPlanFile, own, nil
+}
+
+// buildProject builds the project's layer, when it has one to build:
+// projectPlan, run on an empty projectDir. It builds again when the file
+// that builds it has changed, when the harness's layer has been built
+// again, or under force. A script the file runs is not looked at: after a
+// change to one, force.
 func (m *machine) buildProject(ctx context.Context, force bool) error {
 	wants, err := m.projectWants()
 	if err != nil || wants == "" {
@@ -244,7 +271,7 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 }
 
 // projectCommand returns h9 on projectPlan, running prog in place of the
-// build.plan's run line when there is one.
+// project's run line for its build when there is one.
 func (m *machine) projectCommand(ctx context.Context, prog ...string) (*exec.Cmd, error) {
 	p, err := m.projectPlan()
 	if err != nil {

@@ -24,7 +24,8 @@ func Command(self string, args []string) *cobra.Command {
 on the project it is run in.
 
 A schematic is a file of schematics/, such as claude9.star. The project is
-the working directory: its AGENTS.plan adds lines to the schematic's.
+the working directory: its HYPERCUBE.star, or its AGENTS.plan, adds lines to
+the schematic's.
 Under a schematic's name, as a link to this program named claude9 is, it is
 "run" for that schematic.
 
@@ -53,8 +54,8 @@ func buildCommand() *cobra.Command {
 		Use:   "build <schematic>",
 		Short: "Build the machine's Linux root",
 		Long: `Builds the machine's Linux root: Alpine, the layer the schematic's build
-steps install the harness in, and the layer this directory's build.plan makes,
-when it has one.`,
+steps install the harness in, and the layer this directory's HYPERCUBE.star
+or build.plan makes, when it has one.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			m, err := hostMachine(args[0])
