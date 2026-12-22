@@ -252,6 +252,7 @@ env X_KEY=a-secret
 	if want := "# hypercube\n" +
 		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" +
 		"dir '" + dir + "/.hypercube/vm/x9/layer:#L:ro'\n" +
+		"dir '" + dir + "/.hypercube/vm/tools:#L:ro'\n" +
 		`dir './.hypercube/x9/project:#L:up'
 ` +
 		"dir " + dir + "/.hypercube/cache:/mnt/cache:rw\n" +

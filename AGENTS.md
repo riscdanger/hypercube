@@ -20,6 +20,7 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
   A project's layer is built again when its steps have changed, a module's among them, or the harness's layer has been built again. A comment in `HYPERCUBE.star` changes nothing.
   `-f` builds the layers again, which is how the harness is upgraded, and what to do after a change to a script a step runs.
   A build keeps its downloads in `~/.hypercube/cache/`, for every project's next: a file `fetch` names, by its hash, Alpine's packages, and Go's modules. A build again downloads what has changed alone.
+  Before a build, `go` on the host's `$PATH` builds `cubetool` from `cmd/cubetool` for the machines' Linux, in `~/.hypercube/vm/tools/`: a layer every build's root has, read-only, which runs the steps shell would say poorly.
 - `bin/cube run claude9` starts the schematic's machine on the working directory: h9 on the plan `schematics/claude9.star` makes, with the project's lines, which runs `claude`.
   Arguments after the schematic replace the plan's `run` line: `bin/cube run claude9 claude -p 'say hi'`, `bin/cube run claude9 sh`.
   `--edit`, before the schematic, lets the machine change what the next one is made from: the project's `HYPERCUBE.star`, `AGENTS.plan` and `build.plan`, and `schematics/` and `modules/` when hypercube's directory is in the project, as in this repository. Without it they are read-only, and where they aren't, the machine can't make them.
@@ -51,7 +52,7 @@ It calls `cube` once, with arguments by name:
 - `credentials`: the names of the host's variables the machine gets, when they are set.
 - `plan`: lines of h9's plan language, for what the rest can't say. They go last, so they replace.
 - `build`: the steps that install the harness, in order. Each is a shell of its own, and the first to fail ends the build.
-  - `fetch(url, to, sha256)`: a file, checked against its hash.
+  - `fetch(url, to, sha256)`: a file, checked against its hash, which `cubetool fetch` gets with Go's HTTP client.
   - `apk(*packages, repositories=[])`: Alpine's packages, or another repository's.
   - `sh(command)`: one line of shell, in `schematics/`. A longer script is a file beside the schematic's: `sh("sh ./claude9.sh")`.
 - `build_net`: hosts the build reaches beyond Alpine's and those `fetch` and `apk` name, which are allowed by themselves.
@@ -95,13 +96,14 @@ Each line is from the file that says it: `print -l` shows `modules/go.star` abov
 - `plans/`: package plans, which builds h9 plans: `plans.New().Dir(...).NetAllow(...).Run(...).ToPlan()`.
   `Parse` reads a plan's text, `Layer` puts one plan's lines on another's, and each line keeps the file it is from.
 - `cmd/hypercube/`: the program, which runs the root package's `Command`.
+- `cmd/cubetool/`, `internal/tool/`: `cubetool`, which a machine that builds a layer runs for a step: `cubetool fetch -cache DIR URL TO SHA256`. A step that is more than a line of shell goes here, with its tests.
 - `bin/`: the scripts under Commands.
 - `cli.go`: the commands, with cobra.
 - `machine.go`: how a machine's plan is put together, and how h9 is started on it.
 - `build.go`, `untar.go`: the Linux roots, built in `~/.hypercube/vm/`.
 - `modules/`: the modules a file loads.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
-- `~/.hypercube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well. `~/.hypercube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.hypercube/bin/` holds the program `bin/cube` builds.
+- `~/.hypercube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well. `tools`, the layer `cubetool` is in. `~/.hypercube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.hypercube/bin/` holds the program `bin/cube` builds.
 - `.hypercube/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/root`; `project`, the project's layer; and `project.built`, what that layer was built from.
   A `.hypercube/` hypercube makes ignores itself in git.
 

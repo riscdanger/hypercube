@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"autonaut.tools/hypercube/internal/tool"
 	"autonaut.tools/hypercube/plans"
 )
 
@@ -86,7 +87,11 @@ func scratch(t *testing.T, name string) *machine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &machine{h9: h9, top: dir, data: data, dir: dir, name: name, env: func(string) string { return "" },
+	src, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{h9: h9, top: dir, src: src, data: data, dir: dir, name: name, env: func(string) string { return "" },
 		gitConfig: func(key string) string {
 			return map[string]string{"user.name": "A Tester", "user.email": "tester@example.com"}[key]
 		}}
@@ -458,7 +463,7 @@ func TestPlanNetwork(t *testing.T) {
 // schematics/, read-only, and the cache, and no more.
 func TestBuildPlan(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
-		if err := m.makeCache(); err != nil {
+		if err := m.prepareBuild(deadline(t)); err != nil {
 			t.Fatal(err)
 		}
 		decide(t, func(script string) string {
@@ -483,6 +488,8 @@ func TestBuildPlan(t *testing.T) {
 			{false, "ls /mnt/term" + m.data},
 
 			{true, "mkdir " + cacheMount + "/kept && echo kept > " + cacheMount + "/kept/new"},
+			// cubetool, which says how it is used.
+			{true, tool.Name + " 2>&1 | grep -q usage"},
 
 			{false, "wget -T 10 -O /dev/null https://example.com/"},
 		})

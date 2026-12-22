@@ -16,6 +16,7 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 
+	"autonaut.tools/hypercube/internal/tool"
 	"autonaut.tools/hypercube/plans"
 )
 
@@ -530,10 +531,12 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 	}
 
 	// The machine that builds the layer, which takes every write to the
-	// root. Of the host it reaches schematics/, read-only, and the cache,
-	// mounted beside the root and bound in, as the home is.
+	// root, with the tools under it. Of the host it reaches schematics/,
+	// read-only, and the cache, mounted beside the root and bound in, as
+	// the home is.
 	b := plans.New().From(added).
 		Dir(base, "#L", plans.RO).
+		Dir(sharedRoots+toolsDir, "#L", plans.RO).
 		Dir(harness, "#L", plans.Up).
 		Cwd("./"+schematicsDir, plans.RO).
 		Dir(sharedCache, "/mnt/cache", plans.RW).
@@ -623,14 +626,9 @@ func fetchStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwa
 		return nil, fmt.Errorf("fetch: sha256 is %q, not 64 hex digits in lower case", sum)
 	}
 	// The cache's file, by its hash, when it has the hash; else the web's,
-	// which the cache keeps. A cache that can't keep it doesn't fail the
-	// build.
-	return newStep(b, fmt.Sprintf("mkdir -p %s %s && c=%s && "+
-		`if echo "%s  $c" | sha256sum -cs - 2>/dev/null; then cp "$c" %s; `+
-		`else wget -q -O %s %s && echo %s | sha256sum -c - && { cp %s "$c.$$" && mv "$c.$$" "$c" || rm -f "$c.$$"; }; fi`,
-		shQuote(path.Dir(to)), cachePath("fetch"), path.Join(cachePath("fetch"), sum),
-		sum, shQuote(to),
-		shQuote(to), shQuote(from), shQuote(sum+"  "+to), shQuote(to)), host)
+	// which the cache keeps: see tool.Fetch.
+	return newStep(b, fmt.Sprintf("%s fetch -cache %s %s %s %s",
+		tool.Path, cachePath("fetch"), shQuote(from), shQuote(to), sum), host)
 }
 
 // apkStep is apk(*packages, repositories=[]): Alpine's packages, or those

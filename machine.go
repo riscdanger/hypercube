@@ -27,9 +27,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
+	"autonaut.tools/hypercube/internal/tool"
 	"autonaut.tools/hypercube/plans"
 )
 
@@ -60,7 +62,12 @@ const (
 	// cacheMount, and no other. A plan names it as sharedCache does. Each
 	// cache is a directory of it, and what is in one is checked when it is
 	// used: a project's build can write it.
-	cacheDir    = "cache"
+	cacheDir = "cache"
+
+	// toolsDir, in the user's sharedDir, is a layer every build's root has,
+	// read-only: cubetool, which hypercube builds for the machines' Linux.
+	// A plan names it as sharedRoots does.
+	toolsDir    = "tools"
 	cacheMount  = "/srv"
 	sharedCache = "~/" + dataDir + "/" + cacheDir
 	homeDir     = "home" // the machine's /root
@@ -165,6 +172,8 @@ type machine struct {
 	h9 string // the h9 binary
 	// top is hypercube's directory: it holds schematics/ and modules/.
 	top string
+	// src holds hypercube's Go sources, which build cubetool: top, when "".
+	src string
 	// data is the user's dataDir, ~/.hypercube: in its sharedDir, the
 	// roots every project's machines share.
 	data string
@@ -199,10 +208,33 @@ func (m *machine) cache() string {
 	return filepath.Join(m.data, cacheDir)
 }
 
-// makeCache makes the user's cacheDir, which a machine that builds a layer
-// mounts, when there is none.
-func (m *machine) makeCache() error {
-	return os.MkdirAll(m.cache(), 0o755)
+// prepareBuild makes what a machine that builds a layer mounts of the
+// user's dataDir: the cache, when there is none, and the tools, built.
+func (m *machine) prepareBuild(ctx context.Context) error {
+	if err := os.MkdirAll(m.cache(), 0o755); err != nil {
+		return err
+	}
+	return m.buildTools(ctx)
+}
+
+// buildTools builds cubetool for the machines' Linux, in the user's
+// toolsDir, where no machine can change it. Go builds it from hypercube's
+// sources, with the go on the host's $PATH, and again when they have
+// changed. It is written beside, and renamed: a build that fails leaves
+// the one there was.
+func (m *machine) buildTools(ctx context.Context) error {
+	bin := m.shared(toolsDir, filepath.FromSlash(strings.TrimPrefix(tool.Path, "/")))
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		return err
+	}
+	src := cmp.Or(m.src, m.top)
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", bin+".new", "./cmd/"+tool.Name)
+	cmd.Dir = src
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("building %s for the machines, from %s: %w\n%s", tool.Name, src, err, out)
+	}
+	return os.Rename(bin+".new", bin)
 }
 
 // vm returns the path of one of the entries the schematic's machine keeps
@@ -453,7 +485,8 @@ func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 	shared := map[string]string{
 		sharedRoots + baseDir:                     m.shared(baseDir),
 		sharedRoots + path.Join(m.name, layerDir): m.shared(m.name, layerDir),
-		sharedCache: m.cache(),
+		sharedCache:            m.cache(),
+		sharedRoots + toolsDir: m.shared(toolsDir),
 	}
 	return p.Map(func(l plans.Line) plans.Line {
 		if l.Words[0] != "dir" || len(l.Words) != 2 {
@@ -696,7 +729,7 @@ func (m *machine) print(ctx context.Context, show printed) error {
 	}
 	if show.harnessBuild || show.projectBuild {
 		// h9 looks for what the plan mounts.
-		if err := m.makeCache(); err != nil {
+		if err := m.prepareBuild(ctx); err != nil {
 			return err
 		}
 	}

@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"autonaut.tools/hypercube/internal/tool"
 )
 
 // served makes handler answer every request of http.DefaultClient, for the
@@ -128,7 +130,7 @@ echo run >> runs
 [ ! -e fail ]
 `, 0o755)
 	var said bytes.Buffer
-	m := &machine{h9: h9, top: dir, data: filepath.Join(dir, dataDir), dir: t.TempDir(), name: "x9", stdout: &said, stderr: &said}
+	m := &machine{h9: h9, top: dir, src: repoDir(t), data: filepath.Join(dir, dataDir), dir: t.TempDir(), name: "x9", stdout: &said, stderr: &said}
 	runs := func() int {
 		data, _ := os.ReadFile(filepath.Join(dir, "runs"))
 		return strings.Count(string(data), "\n")
@@ -188,7 +190,7 @@ echo run >> runs
 `, 0o755)
 	project := t.TempDir()
 	var said bytes.Buffer
-	m := &machine{h9: h9, top: dir, data: t.TempDir(), dir: project, name: "x9", env: func(string) string { return "" }, stdout: &said, stderr: &said}
+	m := &machine{h9: h9, top: dir, src: repoDir(t), data: t.TempDir(), dir: project, name: "x9", env: func(string) string { return "" }, stdout: &said, stderr: &said}
 	runs := func() int {
 		data, _ := os.ReadFile(filepath.Join(project, "runs"))
 		return strings.Count(string(data), "\n")
@@ -233,4 +235,45 @@ echo run >> runs
 	if isDir(m.shared("x9", projectDir)) {
 		t.Errorf("the project's layer is in hypercube's directory")
 	}
+}
+
+// cubetool is built for the machines' Linux, in the user's tools, from
+// hypercube's sources, and built again over the one there is.
+func TestBuildTools(t *testing.T) {
+	src, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{top: t.TempDir(), src: src, data: t.TempDir()}
+	bin := m.shared(toolsDir, "usr", "local", "bin", tool.Name)
+	for range 2 {
+		if err := m.buildTools(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(bin)
+		if err != nil || !bytes.HasPrefix(data, []byte("\x7fELF")) {
+			t.Fatalf("%s is no Linux program: %v", bin, err)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(bin)); len(entries) != 1 {
+		t.Errorf("the tools' bin holds %d files", len(entries))
+	}
+	m.src = m.top
+	if err := m.buildTools(context.Background()); err == nil || !strings.Contains(err.Error(), tool.Name) {
+		t.Errorf("with no sources: %v", err)
+	}
+	if _, err := os.Stat(bin); err != nil {
+		t.Errorf("a build that failed left no tool: %v", err)
+	}
+}
+
+// repoDir returns this repository's directory, which holds hypercube's
+// sources, for a test whose hypercube's directory is a scratch one.
+func repoDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

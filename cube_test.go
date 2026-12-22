@@ -80,6 +80,7 @@ allow read ./docs
 	// The hosts of the steps are the build's network, each once.
 	if want := `# hypercube
 dir '~/.hypercube/vm/alpine:#L:ro'
+dir '~/.hypercube/vm/tools:#L:ro'
 dir '~/.hypercube/vm/x9/layer:#L:up'
 dir ~/.hypercube/cache:/mnt/cache:rw
 cwd ./schematics ro
@@ -100,9 +101,7 @@ run /bin/sh -euc `; !strings.HasPrefix(build, want) {
 	for _, want := range []string{
 		// The file from the cache, by its hash, else from the web, kept
 		// in the cache.
-		"'mkdir -p /etc/k /srv/fetch && c=/srv/fetch/" + sum + " && if echo \"" + sum + "  $c\" | sha256sum -cs - 2>/dev/null; then cp \"$c\" /etc/k/k.pub; " +
-			"else wget -q -O /etc/k/k.pub https://dl.example.com/k.pub && echo ''" + sum + "  /etc/k/k.pub'' | sha256sum -c - && " +
-			"{ cp /etc/k/k.pub \"$c.$$\" && mv \"$c.$$\" \"$c\" || rm -f \"$c.$$\"; }; fi'",
+		"'/usr/local/bin/cubetool fetch -cache /srv/fetch https://dl.example.com/k.pub /etc/k/k.pub " + sum + "'",
 		// The packages are kept in the cache, and the index read again.
 		" 'echo https://apk.example.com:8443/stable >> /etc/apk/repositories && mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- git ''x>1''' 'x --version' ",
 	} {
@@ -231,7 +230,7 @@ allow read ./locked
 	if want := `# HYPERCUBE.star
 netallow tcp!dl.example.com!443
 netallow tcp!git.example.com!22
-run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build make 'mkdir -p / /srv/fetch && c=/srv/fetch/` + strings.Repeat("0", 64) + ` && if echo "` + strings.Repeat("0", 64) + `  $c" | sha256sum -cs - 2>/dev/null; then cp "$c" /x; else wget -q -O /x https://dl.example.com/x && echo ''` + strings.Repeat("0", 64) + `  /x'' | sha256sum -c - && { cp /x "$c.$$" && mv "$c.$$" "$c" || rm -f "$c.$$"; }; fi'
+run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build make '/usr/local/bin/cubetool fetch -cache /srv/fetch https://dl.example.com/x /x ` + strings.Repeat("0", 64) + `'
 `; err != nil || build != want {
 		t.Errorf("the project's build lines are, %v:\n%s\nnot:\n%s", err, build, want)
 	}
