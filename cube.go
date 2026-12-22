@@ -32,9 +32,9 @@ import (
 // A project's own lines can be a Starlark file too, projectCubeFile, in
 // place of its AGENTS.plan and build.plan: one call of cube(), with the
 // same arguments, every one of them optional, but no credentials: a project
-// gets none of the host's variables. What it says goes on the schematic's
-// machine, and its build steps build the project's layer over the
-// harness's, in the project.
+// gets none of the host's variables, and none of its secrets. What it says
+// goes on the schematic's machine, and its build steps build the project's
+// layer over the harness's, in the project.
 //
 // Either file can load() modules, files of hypercube's modulesDir, whose
 // functions return layer()s for cube()'s layers: what a cube can say, but
@@ -93,8 +93,9 @@ func readonlyPaths(parts []*spec) []readonly {
 type route struct {
 	name    string      // its path in the gateway
 	to      *url.URL    // where its requests go
-	env     [][2]string // the machine's variables: routeURL in a value is the route's URL
+	env     [][2]string // the machine's variables: routeURL in a value is the route's URL, routeToken its secret's token
 	headers []header    // set on each request, in the order the dict has them
+	swaps   []swap      // where its secret goes in place of the token, in the order the dict has them
 	from    string      // the file that calls route()
 }
 
@@ -116,9 +117,59 @@ func (r route) credentials() []string {
 	return names
 }
 
+// secret returns the route's secret, the one its swaps name, or nil for a
+// route with none.
+func (r route) secret() *secret {
+	if len(r.swaps) == 0 {
+		return nil
+	}
+	return &r.swaps[0].secret
+}
+
 // routeURL, in a value of a route's env, is the route's URL as the machine
-// reaches it.
-const routeURL = "{url}"
+// reaches it, and routeToken the token the machine has in place of the
+// route's secret.
+const (
+	routeURL   = "{url}"
+	routeToken = "{token}"
+)
+
+// A swap is one header in which a route puts its secret, where a request
+// has the secret's token after the secret's prefix.
+type swap struct {
+	header string
+	secret secret
+}
+
+// A secret is what secret() returns, for a swap of a route: one the host
+// keeps in gopass, by its name, what a header has before it, and what
+// hypercube login tells the user who has yet to keep one. The machine has
+// a token in its place: see machine.token.
+type secret struct{ name, prefix, login string }
+
+func (s secret) String() string        { return "secret(" + s.name + ")" }
+func (s secret) Type() string          { return "secret" }
+func (s secret) Freeze()               {}
+func (s secret) Truth() starlark.Bool  { return true }
+func (s secret) Hash() (uint32, error) { return 0, errors.New("unhashable type: secret") }
+
+// secretFn is secret(name, prefix="", login=""): the secret the host
+// keeps under name, for a swap of a route, with prefix before it, as in
+// secret("claude", prefix = "Bearer "). login is a line for hypercube
+// login to print: where the user gets one.
+func secretFn(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name, prefix, login string
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "prefix?", &prefix, "login?", &login); err != nil {
+		return nil, err
+	}
+	if !manifold.ValidName(name) {
+		return nil, fmt.Errorf("secret: %q is no secret's name: a word, such as \"claude\"", name)
+	}
+	if strings.ContainsAny(prefix+login, "\r\n") {
+		return nil, fmt.Errorf("secret: %s: its prefix or its login holds a newline", name)
+	}
+	return secret{name, prefix, login}, nil
+}
 
 // A header is one a route sets on each request: value, and after it the
 // host's variable called credential, when it names one.
@@ -134,12 +185,13 @@ func (c credential) Freeze()               {}
 func (c credential) Truth() starlark.Bool  { return true }
 func (c credential) Hash() (uint32, error) { return 0, errors.New("unhashable type: credential") }
 
-// routeFn is route(name, to, env={}, headers={}): requests to the route's
-// URL go to to, an https URL, with headers set on them.
+// routeFn is route(name, to, env={}, headers={}, swap={}): requests to the
+// route's URL go to to, an https URL, with headers set on them, and the
+// secret of swap in the headers swap names, where they hold its token.
 func routeFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var name, to string
-	var env, headers *starlark.Dict
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "to", &to, "env?", &env, "headers?", &headers); err != nil {
+	var env, headers, swaps *starlark.Dict
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "to", &to, "env?", &env, "headers?", &headers, "swap?", &swaps); err != nil {
 		return nil, err
 	}
 	if !manifold.ValidName(name) {
@@ -188,6 +240,33 @@ func routeFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, 
 				return nil, fmt.Errorf("route: %s: headers: %s holds a newline", name, k)
 			}
 			r.headers = append(r.headers, h)
+		}
+	}
+	if swaps != nil {
+		for _, item := range swaps.Items() {
+			k, ok := starlark.AsString(item[0])
+			if !ok {
+				return nil, fmt.Errorf("route: %s: swap: %s is a %s, not a header's name", name, item[0], item[0].Type())
+			}
+			if err := manifold.ValidHeader(k); err != nil {
+				return nil, fmt.Errorf("route: %s: swap: %w", name, err)
+			}
+			v, ok := item[1].(secret)
+			if !ok {
+				return nil, fmt.Errorf("route: %s: swap: %s is a %s, not a secret()", name, k, item[1].Type())
+			}
+			// One secret, so that routeToken is its token and no other's.
+			if s := r.secret(); s != nil && s.name != v.name {
+				return nil, fmt.Errorf("route: %s: swap: a route has one secret, and this one has %s and %s", name, s.name, v.name)
+			}
+			r.swaps = append(r.swaps, swap{k, v})
+		}
+	}
+	if r.secret() == nil {
+		for _, kv := range r.env {
+			if strings.Contains(kv[1], routeToken) {
+				return nil, fmt.Errorf("route: %s: env: %s has %s, the token of a secret, and the route has no swap that names one", name, kv[0], routeToken)
+			}
 		}
 	}
 	return r, nil
@@ -307,8 +386,8 @@ func evalProjectCube(src []byte, modules fs.FS) (*cube, error) {
 }
 
 // predeclared returns what every file and module has: arch, the steps,
-// route() and credential(), and layer(). A file has cube() too, and a
-// module doesn't.
+// route(), credential() and secret(), and layer(). A file has cube() too,
+// and a module doesn't.
 func predeclared() starlark.StringDict {
 	return starlark.StringDict{
 		"arch":       starlark.String(alpineRoots[runtime.GOARCH].arch),
@@ -319,6 +398,7 @@ func predeclared() starlark.StringDict {
 		"cache":      starlark.NewBuiltin("cache", cacheFn),
 		"route":      starlark.NewBuiltin("route", routeFn),
 		"credential": starlark.NewBuiltin("credential", credentialFn),
+		"secret":     starlark.NewBuiltin("secret", secretFn),
 	}
 }
 
@@ -540,6 +620,9 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 			}
 			if names := r.credentials(); len(names) > 0 && !allows.credentials {
 				return nil, fmt.Errorf("%s: routes: %s: only a schematic names the host's variables, and credential(%q) is one", fn, r.name, names[0])
+			}
+			if s := r.secret(); s != nil && !allows.credentials {
+				return nil, fmt.Errorf("%s: routes: %s: only a schematic names the host's secrets, and secret(%q) is one", fn, r.name, s.name)
 			}
 			s.routes = append(s.routes, r)
 		}

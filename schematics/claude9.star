@@ -19,12 +19,30 @@ cube(
     ],
     env = {"DISABLE_AUTOUPDATER": "1"},
 
-    # An API key stays on the host. With ANTHROPIC_API_KEY set there,
-    # Claude Code's requests go to MANIFOLD, the gateway beside the
-    # machine, which sends them to Claude's API with the key in place of
-    # the word the machine has for one. With none set, there is no route
-    # and no such variable: the machine is as it is without this.
+    # A login stays on the host. `hypercube login claude9` keeps a
+    # subscription's token in gopass, once, for every project. With one
+    # there, the machine has a token in its place, manifold:claude:USER,
+    # which says which secret and is none, and Claude Code's requests go to
+    # MANIFOLD, the gateway beside the machine, which sends them to
+    # Claude's API with the secret where the token was. With none kept,
+    # there is no route and no such variable: the machine is as it is
+    # without this.
+    #
+    # An API key stays there too: with ANTHROPIC_API_KEY set on the host,
+    # the gateway sends the key in place of the word the machine has for
+    # one. Its route is the later, so that with both Claude Code, which
+    # sends a key before a token, finds the route that has the key.
     routes = [
+        route(
+            "claude",
+            "https://api.anthropic.com",
+            swap = {"authorization": secret(
+                "claude",
+                prefix = "Bearer ",
+                login = "`claude setup-token` makes one, good for a year: paste the token it prints.",
+            )},
+            env = {"ANTHROPIC_BASE_URL": "{url}", "CLAUDE_CODE_OAUTH_TOKEN": "{token}"},
+        ),
         route(
             "anthropic",
             "https://api.anthropic.com",
@@ -33,11 +51,11 @@ cube(
         ),
     ],
 
-    # Without a key, use /login in the machine; the login is kept in the
-    # project's .hypercube/claude9/home, for that project alone. `claude
-    # setup-token` makes a token for CLAUDE_CODE_OAUTH_TOKEN, which every
-    # project's machine gets: Claude Code reads it itself, so it is the
-    # machine's to hold.
+    # With neither, use /login in the machine; the login is kept in the
+    # project's .hypercube/claude9/home, for that project alone. A token in
+    # the host's CLAUDE_CODE_OAUTH_TOKEN is the machine's to hold, in every
+    # project, unless gopass keeps one: then the machine has the token that
+    # stands for that.
     credentials = ["CLAUDE_CODE_OAUTH_TOKEN"],
 
     # Claude Code comes from its apk repository, as its setup guide has it:

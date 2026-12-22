@@ -15,6 +15,15 @@
 // route's headers are set on it there, in place of the machine's own, so a
 // credential is the gateway's to add and never the machine's to hold.
 //
+// A route swaps too: the machine holds a token, a word such as
+// manifold:claude:risc that is no secret, and where a request has it in a
+// header the route names, the gateway puts the secret in its place.
+//
+//	manifold.Route{Name: "claude", To: api, Swaps: []manifold.Swap{{
+//		Header: "Authorization", Prefix: "Bearer ",
+//		Token: manifold.Token("claude", "risc"), Secret: secret,
+//	}}}
+//
 // The loopback is every program's on the host, so a route's URL holds a
 // token, made for each gateway, and a request without it gets no route:
 // a page in a browser can't guess what the machine was told.
@@ -55,7 +64,31 @@ type Route struct {
 	// Headers are set on each request, in place of the machine's own of
 	// those names: a credential, as a rule.
 	Headers http.Header
+	// Swaps are the headers in which a secret goes where the machine
+	// sent its token.
+	Swaps []Swap
 }
+
+// A Swap is one header of a route's requests in which the gateway puts a
+// secret where the machine sent the token it has in the secret's place:
+// Authorization: Bearer manifold:claude:risc leaves as Authorization:
+// Bearer and the secret. A request without the token there leaves as it
+// came, but one with a token of no secret of the route's, which goes to no
+// host.
+type Swap struct {
+	Header string // the header's name
+	Prefix string // what its value has before the token, in any case of letters: "Bearer "
+	Token  string // what the machine has: see Token
+	Secret string // what the route's host gets
+}
+
+// tokenPrefix starts every token.
+const tokenPrefix = "manifold:"
+
+// Token returns the token of the secret the words name: Token("claude",
+// "risc") is manifold:claude:risc. It says which secret and is none
+// itself: a machine has it in its environment.
+func Token(words ...string) string { return tokenPrefix + strings.Join(words, ":") }
 
 // A route's name is one element of a path.
 var routeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -115,6 +148,35 @@ type route struct {
 	base    string // To, with no slash at its end
 	host    string
 	headers http.Header
+	swaps   map[string][]Swap // by the header's name, as http.Header has it
+}
+
+// swap puts the route's secrets in h, a request's headers, where they
+// hold the secrets' tokens. It returns the name of a header that holds a
+// token of no secret of the route's, or "" when none does.
+func (rt *route) swap(h http.Header) (stray string) {
+	for name, places := range rt.swaps {
+	values:
+		for i, v := range h[name] {
+			unknown := false
+			for _, s := range places {
+				if len(v) < len(s.Prefix) || !strings.EqualFold(v[:len(s.Prefix)], s.Prefix) {
+					continue
+				}
+				switch rest := v[len(s.Prefix):]; {
+				case rest == s.Token:
+					h[name][i] = s.Prefix + s.Secret
+					continue values
+				case strings.HasPrefix(rest, tokenPrefix):
+					unknown = true
+				}
+			}
+			if unknown {
+				stray = name
+			}
+		}
+	}
+	return stray
 }
 
 // New returns a gateway of the routes, with a token of its own. It
@@ -148,9 +210,24 @@ func New(routes ...Route) (*Gateway, error) {
 				headers.Add(name, v)
 			}
 		}
+		swaps := map[string][]Swap{}
+		for _, s := range r.Swaps {
+			if err := ValidHeader(s.Header); err != nil {
+				return nil, fmt.Errorf("manifold: route %s: %w", r.Name, err)
+			}
+			// Neither error holds the secret.
+			switch {
+			case !strings.HasPrefix(s.Token, tokenPrefix) || strings.ContainsAny(s.Token+s.Prefix, "\r\n\x00"):
+				return nil, fmt.Errorf("manifold: route %s: %q is no token for its %s: see Token", r.Name, s.Token, s.Header)
+			case s.Secret == "" || strings.ContainsAny(s.Secret, "\r\n\x00"):
+				return nil, fmt.Errorf("manifold: route %s: the secret for its %s is empty, or holds a newline", r.Name, s.Header)
+			}
+			name := http.CanonicalHeaderKey(s.Header)
+			swaps[name] = append(swaps[name], s)
+		}
 		to := *r.To
 		to.Path, to.RawPath = strings.TrimRight(to.Path, "/"), strings.TrimRight(to.RawPath, "/")
-		g.routes[r.Name] = &route{base: to.String(), host: to.Host, headers: headers}
+		g.routes[r.Name] = &route{base: to.String(), host: to.Host, headers: headers, swaps: swaps}
 	}
 	return g, nil
 }
@@ -204,9 +281,24 @@ func (g *Gateway) URL(name string) string {
 // base, which is Placeholder for a gateway that isn't yet.
 func RouteURL(base, name string) string { return base + "/" + name }
 
+// climbs reports whether a path, unescaped, has a segment that is "." or
+// "..", which a host may take for the directory or the one above: as it is
+// spelled, as %2e, between a %2f or a backslash that a host reads as a
+// slash, or before a ';' and a parameter.
+func climbs(path string) bool {
+	for _, seg := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		seg, _, _ = strings.Cut(seg, ";")
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // ServeHTTP sends a request for /TOKEN/NAME/PATH to the host of the route
-// called NAME, as PATH, with the route's headers. A request with another
-// token or for no route is not found, and says no more.
+// called NAME, as PATH, with the route's headers, and its secrets where the
+// request has their tokens. A request with another token in its path, or
+// for no route, is not found, and says no more.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
 		http.Error(w, "manifold: no tunnels, only routes", http.StatusMethodNotAllowed)
@@ -222,18 +314,27 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// A route's path is a fence, and the host the one to say where a
+	// path with a ".." in it leads: such a request goes to none.
 	target, err := url.Parse(rt.base + path)
-	if err != nil || target.Host != rt.host {
+	if err != nil || target.Host != rt.host || climbs(r.URL.Path) {
 		http.Error(w, "manifold: "+name+": no such path", http.StatusBadRequest)
 		return
 	}
 	target.RawQuery = r.URL.RawQuery
+	// A token the route has no secret for names a secret all the same:
+	// the request that holds one ends here, and its host never sees it.
+	if stray := rt.swap(r.Header.Clone()); stray != "" {
+		http.Error(w, "manifold: "+name+": the request's "+stray+" holds a token of no secret this machine has", http.StatusUnauthorized)
+		return
+	}
 	proxy := &httputil.ReverseProxy{
 		// Rewrite, not Director: the request leaves with no X-Forwarded
 		// header, and none the machine sent.
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = target
 			pr.Out.Host = target.Host
+			rt.swap(pr.Out.Header)
 			for h, values := range rt.headers {
 				pr.Out.Header[h] = append([]string(nil), values...)
 			}

@@ -34,7 +34,7 @@ the program is in, else the working directory or one above it.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(buildCommand(), runCommand(), printCommand())
+	root.AddCommand(buildCommand(), runCommand(), printCommand(), loginCommand())
 	if top, err := topDir(); err == nil {
 		if name := filepath.Base(self); checkSchematic(top, name) == nil {
 			// Every argument is the machine's, but a first --edit.
@@ -139,6 +139,33 @@ func printCommand() *cobra.Command {
 	return cmd
 }
 
+func loginCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "login <schematic> [secret]",
+		Short: "Keep a secret of the schematic's on the host, in gopass",
+		Long: `Asks for a secret one of the schematic's routes swaps in, and keeps it in
+gopass, as manifold/SECRET/USER, for the route's host. Every project's machine
+of the schematic then has a token in its place, manifold:SECRET:USER, which
+MANIFOLD, the gateway beside the machine, swaps for the secret in a request to
+that host.
+
+USER is $MANIFOLD_USER, else $USER. gopass is $GOPASS, else gopass on $PATH.
+A schematic with more than one secret needs the secret's name.`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			m, err := hostMachine(args[0])
+			if err != nil {
+				return err
+			}
+			name := ""
+			if len(args) > 1 {
+				name = args[1]
+			}
+			return m.login(name)
+		},
+	}
+}
+
 // hostMachine returns the machine of the schematic called name, on the
 // working directory, with this process's environment and terminal.
 func hostMachine(name string) (*machine, error) {
@@ -161,5 +188,5 @@ func hostMachine(name string) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &machine{h9: h9, top: top, data: filepath.Join(home, dataDir), dir: dir, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}, nil
+	return &machine{h9: h9, top: top, data: filepath.Join(home, dataDir), dir: dir, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, gopass: gopassBinary()}, nil
 }

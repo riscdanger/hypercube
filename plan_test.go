@@ -1154,3 +1154,65 @@ func TestBuildCache(t *testing.T) {
 		})
 	})
 }
+
+// A secret stays on the host: a machine with a route that swaps one in has
+// its token, and the gateway puts the secret, which gopass keeps, in a
+// request that holds the token where the route says. The machine's own
+// header leaves as it came, and a token of another secret goes to no host.
+func TestPlanSecrets(t *testing.T) {
+	t.Parallel()
+	// First, since it skips where there is no h9: in a machine, which
+	// can't listen, as the host below does.
+	m := scratch(t, "kept9")
+	var mu sync.Mutex
+	var got []string
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		io.WriteString(w, "from the host\n")
+	}))
+	t.Cleanup(host.Close)
+
+	writeFile(t, filepath.Join(m.top, cubeFile(m.name)), fmt.Sprintf(`cube(
+    run = ["sh"],
+    routes = [
+        route("up", %q, env = {"UP_URL": "{url}", "UP_TOKEN": "{token}"}, swap = {"authorization": secret("up", prefix = "Bearer ")}),
+        route("absent", %q, env = {"ABSENT_URL": "{url}", "ABSENT_TOKEN": "{token}"}, swap = {"authorization": secret("absent")}),
+    ],
+)`, host.URL+"/base", host.URL), 0o644)
+	gopass, store := standIn(t)
+	writeFile(t, filepath.Join(store, "manifold/up/tester"), "the-real-secret\nurl: "+host.URL+"\n", 0o600)
+	m.gopass = gopass
+	m.env = func(name string) string {
+		if name == "USER" {
+			return "tester"
+		}
+		return ""
+	}
+	m.upstream = host.Client().Transport
+	const get = `wget -T 10 -qO- --header "Authorization: Bearer `
+	decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+		{true, `test "$UP_TOKEN" = manifold:up:tester`},
+		{true, `test "$(` + get + `$UP_TOKEN" "$UP_URL/kept")" = "from the host"`},
+		{true, `test "$(` + get + `the-machine-s-own" "$UP_URL/own")" = "from the host"`},
+		{true, `test "$(wget -T 10 -qO- "$UP_URL/none")" = "from the host"`},
+		{false, get + `manifold:up:boss" "$UP_URL/another"`},
+		{false, get + `manifold:absent:tester" "$UP_URL/absent"`},
+		{true, `test -z "$ABSENT_URL$ABSENT_TOKEN"`},
+		{false, `env | grep the-real-secret`},
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{
+		"GET /base/kept Bearer the-real-secret",
+		"GET /base/own Bearer the-machine-s-own",
+		"GET /base/none ",
+	}; !slices.Equal(got, want) {
+		t.Errorf("the host got %q, not %q", got, want)
+	}
+	// Each entry listed once, and the one that is there read once.
+	if got := ran(t, store); got != "ls ls show" {
+		t.Errorf("for one machine, gopass ran %q", got)
+	}
+}

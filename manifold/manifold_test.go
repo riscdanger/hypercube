@@ -225,3 +225,127 @@ func TestNew(t *testing.T) {
 		t.Errorf("a route's URL with no gateway is %s", got)
 	}
 }
+
+// A route's path is a fence: a request can't climb out of it to another
+// path of the host, with a "." or a ".." however it is spelled.
+func TestPathStays(t *testing.T) {
+	g, h := gateway(t, Route{Name: "bucket", To: parse(t, "https://storage.example.com/one-bucket")})
+	get := func(rest string) int {
+		h.got = nil
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, httptest.NewRequest("GET", path(t, g, "bucket", rest), nil))
+		return w.Code
+	}
+	for _, rest := range []string{
+		"/../other-bucket/file",
+		"/a/../../other-bucket/file",
+		"/%2e%2e/other-bucket/file",
+		"/a/%2E%2E/%2e%2e/other-bucket/file",
+		"/.%2e/other-bucket/file",
+		"/a%2f..%2f..%2fother-bucket/file",
+		"/a%5c..%5c..%5cother-bucket%5cfile",
+		"/a/..;x=1/other-bucket/file",
+		"/a/./b",
+		"/..",
+	} {
+		if code := get(rest); code != http.StatusBadRequest || h.got != nil {
+			t.Errorf("GET %s is %d, and reached the host: %v", rest, code, h.got != nil)
+		}
+	}
+	// Dots that climb nowhere are a name's own.
+	for rest, want := range map[string]string{
+		"/a/b..c/file..zip": "https://storage.example.com/one-bucket/a/b..c/file..zip",
+		"/a/.hidden/...":    "https://storage.example.com/one-bucket/a/.hidden/...",
+	} {
+		if code := get(rest); code != http.StatusOK || h.got == nil || h.got.URL.String() != want {
+			t.Errorf("GET %s is %d, and the host got %v, not %s", rest, code, h.got, want)
+		}
+	}
+}
+
+// A route puts a secret where a request's header holds its token, and
+// nowhere else: a request without the token leaves as it came, and one
+// with a token of no secret of the route's goes to no host.
+func TestSwap(t *testing.T) {
+	const mine, bots = "the-real-token", "the-bot's-token"
+	g, h := gateway(t,
+		Route{Name: "claude", To: parse(t, "https://api.anthropic.com"), Swaps: []Swap{
+			{Header: "authorization", Prefix: "Bearer ", Token: Token("claude", "risc"), Secret: mine},
+			{Header: "Authorization", Prefix: "Bearer ", Token: Token("claude", "bot"), Secret: bots},
+			{Header: "x-api-key", Token: Token("claude", "risc"), Secret: mine},
+		}},
+		Route{Name: "plain", To: parse(t, "https://example.com")},
+	)
+	if got := Token("claude", "risc"); got != "manifold:claude:risc" {
+		t.Fatalf("the token is %q", got)
+	}
+	send := func(route string, headers map[string]string, body string) (code int, answer string) {
+		t.Helper()
+		h.got, h.body = nil, ""
+		req := httptest.NewRequest("POST", path(t, g, route, "/v1/messages"), strings.NewReader(body))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, req)
+		return w.Code, w.Body.String()
+	}
+	for _, c := range []struct{ header, sent, want string }{
+		{"Authorization", "Bearer manifold:claude:risc", "Bearer " + mine},
+		{"Authorization", "Bearer manifold:claude:bot", "Bearer " + bots},
+		// A scheme's letters are of any case, and leave as the route has them.
+		{"Authorization", "bearer manifold:claude:risc", "Bearer " + mine},
+		{"X-Api-Key", "manifold:claude:risc", mine},
+		// What isn't a token is the machine's own, and leaves as it came.
+		{"Authorization", "Bearer sk-ant-the-machine's-own", "Bearer sk-ant-the-machine's-own"},
+		{"Authorization", "Basic bWFuaWZvbGQ6Y2xhdWRlOnJpc2M=", "Basic bWFuaWZvbGQ6Y2xhdWRlOnJpc2M="},
+		{"Authorization", "", ""},
+		// A token outside the headers the route names is a word.
+		{"X-Other", "Bearer manifold:claude:risc", "Bearer manifold:claude:risc"},
+	} {
+		code, _ := send("claude", map[string]string{c.header: c.sent}, "a body with manifold:claude:risc in it")
+		if code != http.StatusOK || h.got == nil {
+			t.Errorf("%s: %s is %d, and reached the host: %v", c.header, c.sent, code, h.got != nil)
+			continue
+		}
+		if got := h.got.Header.Get(c.header); got != c.want {
+			t.Errorf("%s: %s leaves as %q, not %q", c.header, c.sent, got, c.want)
+		}
+		if h.body != "a body with manifold:claude:risc in it" {
+			t.Errorf("%s: %s: the body leaves as %q", c.header, c.sent, h.body)
+		}
+	}
+
+	// A token of no secret here: another's, or one this token starts.
+	for _, sent := range []string{"Bearer manifold:claude:boss", "Bearer manifold:claude:risc2", "Bearer manifold:"} {
+		code, answer := send("claude", map[string]string{"Authorization": sent}, "")
+		if code != http.StatusUnauthorized || h.got != nil {
+			t.Errorf("%s is %d, and reached the host: %v", sent, code, h.got != nil)
+		}
+		if strings.Contains(answer, mine) || strings.Contains(answer, bots) {
+			t.Errorf("%s is answered with a secret: %s", sent, answer)
+		}
+	}
+
+	// A route with no swaps has no tokens: every header is the machine's.
+	if code, _ := send("plain", map[string]string{"Authorization": "Bearer manifold:claude:risc"}, ""); code != http.StatusOK ||
+		h.got.Header.Get("Authorization") != "Bearer manifold:claude:risc" {
+		t.Errorf("a route with no swaps is %d, with %q", code, h.got.Header.Get("Authorization"))
+	}
+
+	for want, s := range map[string]Swap{
+		"gateway's own header": {Header: "Host", Token: Token("a"), Secret: "s"},
+		"no header's name":     {Header: "a b", Token: Token("a"), Secret: "s"},
+		"is no token":          {Header: "x-key", Token: "a-word", Secret: "s"},
+		"no token for":         {Header: "x-key", Token: Token("a") + "\n", Secret: "s"},
+		"empty":                {Header: "x-key", Token: Token("a")},
+		"holds a newline":      {Header: "x-key", Token: Token("a"), Secret: "the-real\ntoken"},
+	} {
+		_, err := New(Route{Name: "a", To: parse(t, "https://example.com"), Swaps: []Swap{s}})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("a swap of %q in %s: %v, with no %q", s.Token, s.Header, err, want)
+		} else if strings.Contains(err.Error(), "the-real") {
+			t.Errorf("an error holds the secret: %v", err)
+		}
+	}
+}

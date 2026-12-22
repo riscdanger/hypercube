@@ -332,6 +332,9 @@ func TestCli(t *testing.T) {
 		{"print", "x9", "y9"},
 		{"print", "-b", "-p", "x9"},
 		{"run", "-f", "x9"},
+		{"login"},
+		{"login", "x9"},
+		{"login", "x9", "a", "b"},
 	} {
 		if err := cli("hypercube", args); err == nil {
 			t.Errorf("hypercube %q: no error", args)

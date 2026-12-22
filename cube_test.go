@@ -713,3 +713,65 @@ cube(layers = [go("1.27.5", tools = [%q])])`
 		}
 	}
 }
+
+// A route's swap names the headers its secret goes in, and its env the
+// token the machine has for it. A secret is the host's, as a credential
+// is: only a schematic names one.
+func TestCubeSecrets(t *testing.T) {
+	modules := fstest.MapFS{
+		"kept.star": {Data: []byte(`def kept(): return layer(routes = [route("k", "https://example.com", swap = {"x-key": secret("k")})])`)},
+	}
+	c, err := evalCube("x9", []byte(`
+KEY = secret("api", prefix = "Bearer ", login = "The settings page makes one.")
+cube(
+    run = ["sh"],
+    routes = [
+        route("api", "https://api.example.com", swap = {"authorization": KEY, "x-api-key": secret("api")},
+              env = {"API_URL": "{url}", "API_TOKEN": "{token}"}, headers = {"x-version": "2"}),
+        route("plain", "https://example.com"),
+    ],
+)`), modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, plain := c.routes[0], c.routes[1]
+	if got, want := fmt.Sprint(api.swaps), "[{authorization {api Bearer  The settings page makes one.}} {x-api-key {api  }}]"; got != want {
+		t.Errorf("the swaps are %s, not %s", got, want)
+	}
+	if s := api.secret(); s == nil || s.name != "api" || s.login == "" || plain.secret() != nil {
+		t.Errorf("the routes' secrets are %v and %v", s, plain.secret())
+	}
+	if machine, _ := c.machine.ToPlan(); strings.Contains(machine, "API_") || strings.Contains(machine, "{token}") {
+		t.Errorf("a file's lines hold a route's variables:\n%s", machine)
+	}
+
+	const kept = `route("k", "https://example.com", swap = {"x-key": secret("k")})`
+	if _, err := evalProjectCube([]byte(`cube(routes = [`+kept+`])`), nil); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
+		t.Errorf("a project's route with a secret: %v", err)
+	}
+	if _, err := evalCube("x9", []byte(`load("kept.star", "kept")`+"\ncube(run = ['sh'], layers = [kept()])"), modules); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
+		t.Errorf("a module's route with a secret: %v", err)
+	}
+
+	for src, want := range map[string]string{
+		`secret("a/b")`:                   "no secret's name",
+		`secret("A")`:                     "no secret's name",
+		`secret("")`:                      "no secret's name",
+		`secret("a", "1\n")`:              "newline",
+		`secret("a", login = "one\ntwo")`: "newline",
+		`route("a", "https://example.com", swap = {"x-key": "a"})`:                               "not a secret()",
+		`route("a", "https://example.com", swap = {"x-key": credential("K")})`:                   "not a secret()",
+		`route("a", "https://example.com", swap = {"host": secret("a")})`:                        "gateway's own header",
+		`route("a", "https://example.com", swap = {"a b": secret("a")})`:                         "no header's name",
+		`route("a", "https://example.com", swap = {1: secret("a")})`:                             "not a header's name",
+		`route("a", "https://example.com", swap = {"x-a": secret("a"), "x-b": secret("b")})`:     "a route has one secret",
+		`route("a", "https://example.com", env = {"A": "{token}"})`:                              "no swap that names one",
+		`route("a", "https://example.com", headers = {"x-key": secret("a")})`:                    "not a string or a credential()",
+		`cube(run = ["sh"], routes = [route("a", "https://example.com", swap = [secret("a")])])`: "swap",
+		`cube(run = ["sh"], credentials = [secret("a")])`:                                        "credentials",
+	} {
+		if _, err := evalCube("x9", []byte(src), nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
+		}
+	}
+}

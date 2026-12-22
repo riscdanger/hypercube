@@ -199,6 +199,13 @@ type machine struct {
 	// route's host, for a test: its own way, when nil.
 	gateway  *manifold.Gateway
 	upstream http.RoundTripper
+
+	// gopass is the gopass binary, which keeps the routes' secrets, or ""
+	// on a host with none: see secrets.go. listed and shown are what it
+	// has said of an entry, which it is asked once.
+	gopass string
+	listed map[string]bool
+	shown  map[string]kept
 }
 
 // file returns the path of a file of a schematic that is a directory.
@@ -412,8 +419,19 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if m.evaluated != nil {
 		from = cubeFile(m.name) + ", credentials"
 	}
+	// A variable a route sets is the route's: the machine has a token
+	// there, and gets no credential of that name to hold beside it.
+	routes, err := m.routes()
+	if err != nil {
+		return p, err
+	}
 	p = p.From(from)
 	for _, name := range names {
+		if slices.ContainsFunc(routes, func(r route) bool {
+			return slices.ContainsFunc(r.env, func(kv [2]string) bool { return kv[0] == name })
+		}) {
+			continue
+		}
 		v := m.env(name)
 		if strings.ContainsAny(v, "\r\n") {
 			return p, fmt.Errorf("$%s holds a newline, which a plan's line can't", name)
@@ -427,9 +445,10 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 
 // routes returns the machine's routes: the schematic's and then the
 // project's, the later of a name in place of the earlier, without those
-// that hold a credential the host has none of. Such a route is not made,
-// and the machine gets none of its variables: it is as it would be with no
-// such route, as a credential that isn't set is no line of its plan.
+// that hold a credential the host has none of, or a secret it keeps none
+// of. Such a route is not made, and the machine gets none of its
+// variables: it is as it would be with no such route, as a credential that
+// isn't set is no line of its plan.
 func (m *machine) routes() ([]route, error) {
 	c, err := m.cube()
 	if err != nil {
@@ -454,16 +473,29 @@ func (m *machine) routes() ([]route, error) {
 			routes = append(routes, r)
 		}
 	}
-	return slices.DeleteFunc(routes, func(r route) bool {
-		return slices.ContainsFunc(r.credentials(), func(n string) bool { return m.env(n) == "" })
-	}), nil
+	var made []route
+	for _, r := range routes {
+		if slices.ContainsFunc(r.credentials(), func(n string) bool { return m.env(n) == "" }) {
+			continue
+		}
+		if s := r.secret(); s != nil {
+			if has, err := m.hasSecret(s.name); err != nil {
+				return nil, err
+			} else if !has {
+				continue
+			}
+		}
+		made = append(made, r)
+	}
+	return made, nil
 }
 
 // routed returns p with what lets the machine reach its routes: the
 // gateway's port of the host's loopback, and each route's variables, with
-// the route's URL where a value has routeURL. Before serve has started the
-// gateway, as when a plan is printed, the URL is manifold.Placeholder's:
-// the port and the token are each run's own.
+// the route's URL where a value has routeURL, and the token of its secret
+// where it has routeToken. Before serve has started the gateway, as when a
+// plan is printed, the URL is manifold.Placeholder's: the port and the
+// token in it are each run's own.
 func (m *machine) routed(p plans.Builder) (plans.Builder, error) {
 	routes, err := m.routes()
 	if err != nil || len(routes) == 0 {
@@ -479,9 +511,15 @@ func (m *machine) routed(p plans.Builder) (plans.Builder, error) {
 		if m.gateway != nil {
 			at = m.gateway.URL(r.name)
 		}
+		token := ""
+		if s := r.secret(); s != nil {
+			if token, err = m.token(s.name); err != nil {
+				return p, err
+			}
+		}
 		p = p.From(r.from + ", route " + r.name)
 		for _, kv := range r.env {
-			p = p.Env(kv[0], strings.ReplaceAll(kv[1], routeURL, at))
+			p = p.Env(kv[0], strings.NewReplacer(routeURL, at, routeToken, token).Replace(kv[1]))
 		}
 	}
 	return p.From(added), nil
@@ -507,7 +545,11 @@ func (m *machine) serve() (stop func(), err error) {
 			}
 			headers.Set(h.name, v)
 		}
-		all = append(all, manifold.Route{Name: r.name, To: r.to, Headers: headers})
+		swaps, err := m.swaps(r)
+		if err != nil {
+			return stop, err
+		}
+		all = append(all, manifold.Route{Name: r.name, To: r.to, Headers: headers, Swaps: swaps})
 	}
 	gw, err := manifold.New(all...)
 	if err != nil {
