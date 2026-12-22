@@ -519,7 +519,7 @@ func TestBuildPlan(t *testing.T) {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
 			}
 		}
-		if _, err := os.Stat(filepath.Join(m.dir, layer, ".wh."+baseFile)); err != nil {
+		if _, err := os.Stat(filepath.Join(layer, ".wh."+baseFile)); err != nil {
 			t.Errorf("the layer has no mark for the file the build removed: %v", err)
 		}
 	})
@@ -597,13 +597,15 @@ func TestPrint(t *testing.T) {
 func TestPlansRead(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
 		// The build's working directory then, which h9 looks for, and the
-		// roots where they were then, in hypercube's directory's .vm/.
+		// roots and the home where they were then, in hypercube's
+		// directory's .vm/.
 		if err := os.MkdirAll(filepath.Join(m.top, schematicsDir, "claude9"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		for then, now := range map[string]string{
 			filepath.Join(".vm", baseDir):             m.shared(baseDir),
 			filepath.Join(".vm", "claude9", layerDir): m.shared("claude9", layerDir),
+			filepath.Join(".vm", "claude9", homeDir):  m.vm(homeDir),
 		} {
 			if err := os.MkdirAll(now, 0o755); err != nil {
 				t.Fatal(err)
@@ -652,8 +654,9 @@ func project(t *testing.T, m *machine, files map[string]string) *machine {
 	for file, data := range files {
 		writeFile(t, filepath.Join(dir, file), data, 0o644)
 	}
+	// Its own lines, not the scratch repository's, which m has read.
 	in := *m
-	in.dir = dir
+	in.dir, in.projectEvaluated = dir, nil
 	return &in
 }
 
@@ -1115,7 +1118,7 @@ func TestBuildCache(t *testing.T) {
 		writeFile(t, filepath.Join(top.cache(), "fetch", sum), data, 0o644)
 		src := `cube(build = [
     fetch("` + nowhere + `", to = "/etc/fetched", sha256 = "` + sum + `"),
-    sh("echo kept > " + cache("t") + "/note"),
+    sh("mkdir -p " + cache("t") + " && echo kept > " + cache("t") + "/note"),
 ])
 `
 		m := project(t, top, map[string]string{projectCubeFile: src})
