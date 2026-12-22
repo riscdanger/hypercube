@@ -123,6 +123,9 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	if err := m.makeCache(); err != nil {
+		return err
+	}
 	if err := empty(stamp, layer); err != nil {
 		return err
 	}
@@ -164,7 +167,8 @@ const alpinePackages = "tcp!dl-cdn.alpinelinux.org!443"
 // projectPlan returns the plan of the machine that builds the project's
 // layer. Its root is the harness's, read-only, under the project's layer,
 // which takes the build's writes. The project is its working directory,
-// read-only, and its network is Alpine's packages. The lines of the
+// read-only, the cache is at cacheMount, and its network is Alpine's
+// packages. The lines of the
 // project's HYPERCUBE.star or build.plan are added: a run line, and what
 // else the build needs.
 func (m *machine) projectPlan() (plans.Builder, error) {
@@ -183,6 +187,8 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 		Dir(m.shared(baseDir), "#L", plans.RO).
 		Dir(m.shared(m.name, layerDir), "#L", plans.RO).
 		Dir(m.kept(projectDir), "#L", plans.Up).
+		Dir(m.cache(), "/mnt/cache", plans.RW).
+		Bind("/mnt/cache", "#L"+cacheMount, "c").
 		Cwd(".", plans.RO).
 		DenyRead("./.env", m.kept(homeDir)).
 		Net("outbound").
@@ -261,6 +267,9 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 		return nil
 	}
 	if err := m.prepare(); err != nil {
+		return err
+	}
+	if err := m.makeCache(); err != nil {
 		return err
 	}
 	if err := empty(stamp, m.vm(projectDir)); err != nil {

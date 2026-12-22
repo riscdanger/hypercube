@@ -54,7 +54,16 @@ const (
 	stampFile    = "built"         // made when a build of layerDir ends well
 	projectDir   = "project"       // the project's layer, built by its HYPERCUBE.star or build.plan
 	projectStamp = "project.built" // what projectDir was built from
-	homeDir      = "home"          // the machine's /root
+
+	// The downloads a build keeps for the next, in the user's dataDir:
+	// cacheDir, which every machine that builds a layer mounts at
+	// cacheMount, and no other. A plan names it as sharedCache does. Each
+	// cache is a directory of it, and what is in one is checked when it is
+	// used: a project's build can write it.
+	cacheDir    = "cache"
+	cacheMount  = "/srv"
+	sharedCache = "~/" + dataDir + "/" + cacheDir
+	homeDir     = "home" // the machine's /root
 
 	// added is what a line of a plan is from when no file holds it.
 	added = "hypercube"
@@ -183,6 +192,17 @@ func (m *machine) file(name string) string {
 // every project's machines share, or what goes with one.
 func (m *machine) shared(elem ...string) string {
 	return filepath.Join(append([]string{m.data, sharedDir}, elem...)...)
+}
+
+// cache returns the path of the user's cacheDir.
+func (m *machine) cache() string {
+	return filepath.Join(m.data, cacheDir)
+}
+
+// makeCache makes the user's cacheDir, which a machine that builds a layer
+// mounts, when there is none.
+func (m *machine) makeCache() error {
+	return os.MkdirAll(m.cache(), 0o755)
 }
 
 // vm returns the path of one of the entries the schematic's machine keeps
@@ -423,8 +443,9 @@ func (m *machine) hostGitConfig(key string) string {
 }
 
 // rooted returns p with the roots every project shares named by their
-// paths in the user's sharedDir. A schematic's plan names them as
-// sharedRoots does, the same for every user: its base, and its own layer.
+// paths in the user's sharedDir, and its cacheDir by its path. A
+// schematic's plan names them as sharedRoots and sharedCache do, the same
+// for every user: its base, its own layer, and the cache.
 func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 	if strings.Contains(m.data, ":") {
 		return p, fmt.Errorf("hypercube's data is in %s, and a plan's dir line can't name a path with a ':'", m.data)
@@ -432,6 +453,7 @@ func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 	shared := map[string]string{
 		sharedRoots + baseDir:                     m.shared(baseDir),
 		sharedRoots + path.Join(m.name, layerDir): m.shared(m.name, layerDir),
+		sharedCache: m.cache(),
 	}
 	return p.Map(func(l plans.Line) plans.Line {
 		if l.Words[0] != "dir" || len(l.Words) != 2 {
@@ -671,6 +693,12 @@ func (m *machine) print(ctx context.Context, show printed) error {
 		}
 		_, err = io.WriteString(m.stdout, text)
 		return err
+	}
+	if show.harnessBuild || show.projectBuild {
+		// h9 looks for what the plan mounts.
+		if err := m.makeCache(); err != nil {
+			return err
+		}
 	}
 	if show.harnessBuild {
 		cmd, err := m.planned(ctx, m.top, p, "--print")

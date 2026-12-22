@@ -81,7 +81,9 @@ allow read ./docs
 	if want := `# hypercube
 dir '~/.hypercube/vm/alpine:#L:ro'
 dir '~/.hypercube/vm/x9/layer:#L:up'
+dir ~/.hypercube/cache:/mnt/cache:rw
 cwd ./schematics ro
+bind '/mnt/cache:#L/srv:c'
 net outbound
 netallow tcp!dl-cdn.alpinelinux.org!443
 memory 2G
@@ -96,8 +98,13 @@ run /bin/sh -euc `; !strings.HasPrefix(build, want) {
 		t.Errorf("the build's plan is:\n%s\nnot:\n%s", build, want)
 	}
 	for _, want := range []string{
-		"wget -q -O /etc/k/k.pub https://dl.example.com/k.pub && echo ''" + sum + "  /etc/k/k.pub'' | sha256sum -c -'",
-		" 'echo https://apk.example.com:8443/stable >> /etc/apk/repositories && apk add --no-cache -- git ''x>1''' 'x --version' ",
+		// The file from the cache, by its hash, else from the web, kept
+		// in the cache.
+		"'mkdir -p /etc/k /srv/fetch && c=/srv/fetch/" + sum + " && if echo \"" + sum + "  $c\" | sha256sum -cs - 2>/dev/null; then cp \"$c\" /etc/k/k.pub; " +
+			"else wget -q -O /etc/k/k.pub https://dl.example.com/k.pub && echo ''" + sum + "  /etc/k/k.pub'' | sha256sum -c - && " +
+			"{ cp /etc/k/k.pub \"$c.$$\" && mv \"$c.$$\" \"$c\" || rm -f \"$c.$$\"; }; fi'",
+		// The packages are kept in the cache, and the index read again.
+		" 'echo https://apk.example.com:8443/stable >> /etc/apk/repositories && mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- git ''x>1''' 'x --version' ",
 	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("no %s in the build's plan:\n%s", want, build)
@@ -134,6 +141,9 @@ func TestCubeErrors(t *testing.T) {
 		`fetch("https://example.com/x", to = "/x", sha256 = "abc")`:   "64 hex",
 		`fetch("https://example.com/x", to = "x", sha256 = "` + `0")`: "absolute path",
 		`apk()`:               "no package",
+		`cache("")`:           "no cache's name",
+		`cache("a/b")`:        "no cache's name",
+		`cache("..")`:         "no cache's name",
 		`load("x.star", "x")`: "load",
 		`open("/etc/passwd")`: "open",
 		`[0 for a in range(100000) for b in range(100000)]`: "too many steps",
@@ -221,7 +231,7 @@ allow read ./locked
 	if want := `# HYPERCUBE.star
 netallow tcp!dl.example.com!443
 netallow tcp!git.example.com!22
-run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build make 'mkdir -p / && wget -q -O /x https://dl.example.com/x && echo ''` + strings.Repeat("0", 64) + `  /x'' | sha256sum -c -'
+run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build make 'mkdir -p / /srv/fetch && c=/srv/fetch/` + strings.Repeat("0", 64) + ` && if echo "` + strings.Repeat("0", 64) + `  $c" | sha256sum -cs - 2>/dev/null; then cp "$c" /x; else wget -q -O /x https://dl.example.com/x && echo ''` + strings.Repeat("0", 64) + `  /x'' | sha256sum -c - && { cp /x "$c.$$" && mv "$c.$$" "$c" || rm -f "$c.$$"; }; fi'
 `; err != nil || build != want {
 		t.Errorf("the project's build lines are, %v:\n%s\nnot:\n%s", err, build, want)
 	}
@@ -337,7 +347,7 @@ allow read ./own
 netallow tcp!dl.example.com!443
 
 # HYPERCUBE.star
-run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build 'apk add --no-cache -- base' 'install tool 1.0' make
+run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build 'mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- base' 'install tool 1.0' make
 `; err != nil || build != want {
 		t.Errorf("the build's lines are, %v:\n%s\nnot:\n%s", err, build, want)
 	}
@@ -385,7 +395,15 @@ cube(layers = [git(), go("1.27.5")])
 			t.Errorf("the machine's lines have no %q:\n%s", want, machine)
 		}
 	}
-	for _, want := range []string{"'apk add --no-cache -- git'", "https://dl.google.com/go/go1.27.5.linux-", "'go version'", "go mod download'", "netallow tcp!proxy.golang.org!443"} {
+	for _, want := range []string{
+		"'mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- git'",
+		"https://dl.google.com/go/go1.27.5.linux-",
+		"'go version'",
+		// The modules, into the shared cache, and from it into the layer.
+		"GOPROXY=https://proxy.golang.org GOMODCACHE=/srv/gomod go mod download'",
+		"GOPROXY=file:///srv/gomod/cache/download GOSUMDB=off GOMODCACHE=/usr/local/gomod go mod download'",
+		"netallow tcp!proxy.golang.org!443",
+	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("the build's lines have no %q:\n%s", want, build)
 		}

@@ -12,6 +12,12 @@
 # module: the machine reaches no proxy. The modules are in the layer,
 # downloaded when it is built, each checked against go.sum: after a change
 # to go.mod, build the layer again with -f.
+#
+# A build keeps the modules it downloads in cache("gomod"), for every
+# project's next build, and puts them in the layer from there, with the
+# cache as its proxy: Go checks each against go.sum as it takes it, so a
+# module another project's build left there that doesn't match fails the
+# build. The archive is kept in fetch()'s cache.
 
 RELEASES = {
     "1.27.5": {
@@ -25,6 +31,9 @@ GOARCH = {"aarch64": "arm64", "x86_64": "amd64"}
 
 # Where the modules are, in the layer, for the build and for the machine.
 GOMODCACHE = "/usr/local/gomod"
+
+# Where the build keeps them for the next, as Go lays out its own cache.
+SHARED = cache("gomod")
 
 def go(version, sha256 = None, modules = True):
     """Go of the version given and, with modules, the modules go.mod names."""
@@ -42,12 +51,18 @@ def go(version, sha256 = None, modules = True):
         sh("go version"),
     ]
     if modules:
-        # In the project, when it has a go.mod. -modcacherw: Go makes the
-        # cache's directories read-only, and hypercube couldn't remove the
-        # layer to build it again.
+        # In the project, when it has a go.mod: what the cache lacks, from
+        # the proxy, and then the layer's, from the cache alone.
+        # -modcacherw: Go makes a cache's directories read-only, and
+        # neither the layer nor the cache could be removed.
+        env = "GOTOOLCHAIN=local GOFLAGS=-modcacherw "
         steps.append(sh(
-            "[ ! -f go.mod ] || GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org " +
-            "GOFLAGS=-modcacherw GOMODCACHE=%s go mod download" % GOMODCACHE,
+            "[ ! -f go.mod ] || " + env +
+            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s go mod download" % SHARED,
+        ))
+        steps.append(sh(
+            "[ ! -f go.mod ] || " + env +
+            "GOPROXY=file://%s/cache/download GOSUMDB=off GOMODCACHE=%s go mod download" % (SHARED, GOMODCACHE),
         ))
     return layer(
         env = {

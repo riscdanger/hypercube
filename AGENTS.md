@@ -19,6 +19,7 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
   Then the project's layer, which the `build` steps of the project's `HYPERCUBE.star` make, in the project's `.hypercube/`: for this repository that is git, and Go and the modules `go.mod` names.
   A project's layer is built again when its steps have changed, a module's among them, or the harness's layer has been built again. A comment in `HYPERCUBE.star` changes nothing.
   `-f` builds the layers again, which is how the harness is upgraded, and what to do after a change to a script a step runs.
+  A build keeps its downloads in `~/.hypercube/cache/`, for every project's next: a file `fetch` names, by its hash, Alpine's packages, and Go's modules. A build again downloads what has changed alone.
 - `bin/cube run claude9` starts the schematic's machine on the working directory: h9 on the plan `schematics/claude9.star` makes, with the project's lines, which runs `claude`.
   Arguments after the schematic replace the plan's `run` line: `bin/cube run claude9 claude -p 'say hi'`, `bin/cube run claude9 sh`.
   `--edit`, before the schematic, lets the machine change what the next one is made from: the project's `HYPERCUBE.star`, `AGENTS.plan` and `build.plan`, and `schematics/` and `modules/` when hypercube's directory is in the project, as in this repository. Without it they are read-only, and where they aren't, the machine can't make them.
@@ -58,6 +59,10 @@ It calls `cube` once, with arguments by name:
 - `readonly`: paths of the project the machine reads and can't change, or can't make where they aren't: `readonly = ["vendor", "LICENSE"]`. `--edit` leaves them read-only. A path is within the project, and none of `.env` or `.hypercube/`.
 - `layers`: what modules' functions return, in order, under what the call itself says.
 
+`cache(name)` is where a build keeps downloads of its kind for the next, `/srv/NAME` in every machine that builds a layer: `cache("gems")`.
+Every project's builds share it, and no machine to work in reaches it, so a step checks what it takes from it: `fetch` by its hash, apk by its repository's signed index, and `go.star` by `go.sum`.
+`fetch` keeps its files in `cache("fetch")`, and `apk` its packages in `cache("apk")`, reading the repository's index again each build.
+
 `arch` is the machine's architecture as Alpine names it, `aarch64` or `x86_64`, for a hash or a URL that depends on it.
 hypercube adds the rest, the same for every schematic: the root and its layers, `/root`, the project, and the rules for `.hypercube/`, `.env` and `.git`.
 `bin/cube print -l` shows every line and what it is from.
@@ -77,7 +82,7 @@ The layers' lines go in order, and the call's own last, so its `env`, `run`, `me
 Each line is from the file that says it: `print -l` shows `modules/go.star` above Go's.
 `load` reads `modules/` alone, by a name with no path, and a module can load another.
 
-- `go.star`: `go(version, sha256 = None, modules = True)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture, and the modules `go.mod` names.
+- `go.star`: `go(version, sha256 = None, modules = True)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture, and the modules `go.mod` names: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`.
 - `git.star`: `git(name = None, email = None)`, git, committing as the name and email given, or else as the host's git user.
 
 ## Layout
@@ -96,7 +101,7 @@ Each line is from the file that says it: `print -l` shows `modules/go.star` abov
 - `build.go`, `untar.go`: the Linux roots, built in `~/.hypercube/vm/`.
 - `modules/`: the modules a file loads.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
-- `~/.hypercube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well. `~/.hypercube/bin/` holds the program `bin/cube` builds.
+- `~/.hypercube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well. `~/.hypercube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.hypercube/bin/` holds the program `bin/cube` builds.
 - `.hypercube/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/root`; `project`, the project's layer; and `project.built`, what that layer was built from.
   A `.hypercube/` hypercube makes ignores itself in git.
 
@@ -131,6 +136,7 @@ If you are the agent a schematic runs, this is where you are.
 - A schematic's `plan` holds rules only for paths every project has: h9 refuses a rule that allows a path that isn't there.
   For the rest hypercube adds a line when it starts a machine (`guarded` in `machine.go`): read-only where the path is, and a `deny read` where it isn't, which also keeps the machine from making it.
 - Check what h9 does with a test in `plan_test.go`, not by hand: h9 has no release and changes often, and a test can be run again on the next h9.
+- What a build takes from a `cache(name)` is checked as it is taken, against a hash, a signature, or a lock file: another project's build can write the cache.
 - No secret goes in a plan file or a schematic. hypercube passes the variables a schematic's `credentials` name, for claude9 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
   Without one, use `/login` in the machine; the login is kept in the project's `.hypercube/claude9/home`, so it is that project's alone. `claude setup-token` makes a token for `CLAUDE_CODE_OAUTH_TOKEN`, which every project's machine gets.
 - h9 resolves a plan's relative paths from its working directory, and runs in the project. A schematic's plan names the two roots every project shares as `~/.hypercube/vm/alpine` and `~/.hypercube/vm/NAME/layer`, and hypercube puts in where they are. The plan that builds its layer runs in hypercube's directory.

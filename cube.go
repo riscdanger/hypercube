@@ -169,6 +169,7 @@ func predeclared() starlark.StringDict {
 		"fetch": starlark.NewBuiltin("fetch", fetchStep),
 		"apk":   starlark.NewBuiltin("apk", apkStep),
 		"sh":    starlark.NewBuiltin("sh", shStep),
+		"cache": starlark.NewBuiltin("cache", cacheFn),
 	}
 }
 
@@ -529,11 +530,14 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 	}
 
 	// The machine that builds the layer, which takes every write to the
-	// root. Of the host it reaches schematics/, read-only.
+	// root. Of the host it reaches schematics/, read-only, and the cache,
+	// mounted beside the root and bound in, as the home is.
 	b := plans.New().From(added).
 		Dir(base, "#L", plans.RO).
 		Dir(harness, "#L", plans.Up).
 		Cwd("./"+schematicsDir, plans.RO).
+		Dir(sharedCache, "/mnt/cache", plans.RW).
+		Bind("/mnt/cache", "#L"+cacheMount, "c").
 		Net("outbound").
 		NetAllow(alpinePackages).
 		Memory("2G").
@@ -578,6 +582,29 @@ func newProjectCube(file string, parts []*spec) (*cube, error) {
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// A cache's name is a directory of the cache, and no path.
+var cacheName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+
+// cachePath returns where the cache called name is in a machine that
+// builds a layer.
+func cachePath(name string) string {
+	return path.Join(cacheMount, name)
+}
+
+// cacheFn is cache(name): where a build step keeps the downloads of its
+// kind for the next build, in every project. It is shared: a build checks
+// what it takes from one, as fetch() does by its hash.
+func cacheFn(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name string
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name); err != nil {
+		return nil, err
+	}
+	if !cacheName.MatchString(name) {
+		return nil, fmt.Errorf("cache: %q is no cache's name: a word, such as \"gems\"", name)
+	}
+	return starlark.String(cachePath(name)), nil
+}
+
 // fetchStep is fetch(url, to, sha256): a file of the web's, in the root at
 // to, when it is the one with that hash.
 func fetchStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -595,12 +622,21 @@ func fetchStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwa
 	if !sha256Hex.MatchString(sum) {
 		return nil, fmt.Errorf("fetch: sha256 is %q, not 64 hex digits in lower case", sum)
 	}
-	return newStep(b, fmt.Sprintf("mkdir -p %s && wget -q -O %s %s && echo %s | sha256sum -c -",
-		shQuote(path.Dir(to)), shQuote(to), shQuote(from), shQuote(sum+"  "+to)), host)
+	// The cache's file, by its hash, when it has the hash; else the web's,
+	// which the cache keeps. A cache that can't keep it doesn't fail the
+	// build.
+	return newStep(b, fmt.Sprintf("mkdir -p %s %s && c=%s && "+
+		`if echo "%s  $c" | sha256sum -cs - 2>/dev/null; then cp "$c" %s; `+
+		`else wget -q -O %s %s && echo %s | sha256sum -c - && { cp %s "$c.$$" && mv "$c.$$" "$c" || rm -f "$c.$$"; }; fi`,
+		shQuote(path.Dir(to)), cachePath("fetch"), path.Join(cachePath("fetch"), sum),
+		sum, shQuote(to),
+		shQuote(to), shQuote(from), shQuote(sum+"  "+to), shQuote(to)), host)
 }
 
 // apkStep is apk(*packages, repositories=[]): Alpine's packages, or those
-// of the repositories named, which the root keeps.
+// of the repositories named, which the root keeps. The packages are kept
+// in the cache too, for the next build: apk checks a package by the
+// repository's signed index, and the index is read again each build.
 func apkStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var repositories *starlark.List
 	if err := starlark.UnpackArgs(b.Name(), nil, kwargs, "repositories?", &repositories); err != nil {
@@ -627,7 +663,7 @@ func apkStep(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwarg
 		hosts = append(hosts, host)
 		fmt.Fprintf(&command, "echo %s >> /etc/apk/repositories && ", shQuote(repo))
 	}
-	command.WriteString("apk add --no-cache --")
+	command.WriteString("mkdir -p " + cachePath("apk") + " && apk add --cache-dir " + cachePath("apk") + " --update-cache --")
 	for _, n := range names {
 		command.WriteString(" " + shQuote(n))
 	}

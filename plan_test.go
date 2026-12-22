@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"os"
@@ -454,9 +455,12 @@ func TestPlanNetwork(t *testing.T) {
 
 // A build plan's machine: its writes to the root land in the schematic's
 // layer and leave the base as it was, and of the host it reaches
-// schematics/, read-only, and no more.
+// schematics/, read-only, and the cache, and no more.
 func TestBuildPlan(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
+		if err := m.makeCache(); err != nil {
+			t.Fatal(err)
+		}
 		decide(t, func(script string) string {
 			cmd, err := m.buildCommand(deadline(t), "sh", "-c", script)
 			if err != nil {
@@ -476,17 +480,22 @@ func TestBuildPlan(t *testing.T) {
 			{false, "cat /mnt/term" + m.dir + "/file.txt"},
 			{false, "ls /mnt/term" + m.dir + "/.git"},
 			{false, "ls /mnt/term" + m.vm(homeDir)},
+			{false, "ls /mnt/term" + m.data},
+
+			{true, "mkdir " + cacheMount + "/kept && echo kept > " + cacheMount + "/kept/new"},
 
 			{false, "wget -T 10 -O /dev/null https://example.com/"},
 		})
 		layer := m.shared(m.name, layerDir, "etc")
 		for file, want := range map[string]string{
-			filepath.Join(layer, "new"):                    "built\n",
-			m.shared(m.name, layerDir, "root", "new"):      "built\n",
-			filepath.Join(dataDir, m.name, homeDir, "new"): "",
-			m.shared(baseDir, "etc", baseFile):             "from the base\n",
-			m.shared(baseDir, "etc", "new"):                "",
-			filepath.Join(schematicsDir, "new"):            "",
+			filepath.Join(layer, "new"):                      "built\n",
+			m.shared(m.name, layerDir, "root", "new"):        "built\n",
+			filepath.Join(dataDir, m.name, homeDir, "new"):   "",
+			m.shared(baseDir, "etc", baseFile):               "from the base\n",
+			m.shared(baseDir, "etc", "new"):                  "",
+			filepath.Join(schematicsDir, "new"):              "",
+			filepath.Join(m.cache(), "kept", "new"):          "kept\n",
+			m.shared(m.name, layerDir, "srv", "kept", "new"): "",
 		} {
 			if got := hostFile(t, m, file); got != want {
 				t.Errorf("on the host, %s holds %q, not %q", file, got, want)
@@ -973,5 +982,57 @@ func TestBuilt(t *testing.T) {
 			writeFile(t, filepath.Join(m.dir, file), repoFile(t, file), 0o644)
 		}
 		guest(t, m, "go", "mod", "download")
+	})
+}
+
+// A build keeps its downloads in the user's cache, which every build
+// reaches at cacheMount and no machine to work in reaches: fetch() takes a
+// file from it by its hash, and from the web when the cache's file doesn't
+// match; what a build keeps in a module's cache() is the next build's, a
+// build of another project too.
+func TestBuildCache(t *testing.T) {
+	each(t, func(t *testing.T, top *machine) {
+		const data = "from the cache\n"
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
+		// Alpine's host is the build's, and serves no such file: a step
+		// that goes to the web fails.
+		const nowhere = "https://dl-cdn.alpinelinux.org/hypercube/none"
+		writeFile(t, filepath.Join(top.cache(), "fetch", sum), data, 0o644)
+		src := `cube(build = [
+    fetch("` + nowhere + `", to = "/etc/fetched", sha256 = "` + sum + `"),
+    sh("echo kept > " + cache("t") + "/note"),
+])
+`
+		m := project(t, top, map[string]string{projectCubeFile: src})
+		var said bytes.Buffer
+		m.stdout, m.stderr = &said, &said
+		if err := m.buildProject(deadline(t), false); err != nil {
+			t.Fatalf("a build with its file in the cache: %v\n%s", err, &said)
+		}
+		if got := hostFile(t, m, filepath.Join(dataDir, m.name, projectDir, "etc", "fetched")); got != data {
+			t.Errorf("the layer's fetched file holds %q", got)
+		}
+		if got, _ := os.ReadFile(filepath.Join(top.cache(), "t", "note")); string(got) != "kept\n" {
+			t.Errorf("the build kept %q in its cache", got)
+		}
+
+		// Another project's build reads what the first kept.
+		other := project(t, top, map[string]string{projectCubeFile: `cube(build = [sh("grep -q kept " + cache("t") + "/note")])`})
+		other.stdout, other.stderr = &said, &said
+		if err := other.buildProject(deadline(t), false); err != nil {
+			t.Errorf("another project's build doesn't read the cache: %v\n%s", err, &said)
+		}
+
+		// A file in the cache that doesn't match its hash is not taken.
+		writeFile(t, filepath.Join(top.cache(), "fetch", sum), "not the file\n", 0o644)
+		if err := m.buildProject(deadline(t), true); err == nil {
+			t.Errorf("a build took a file that doesn't match its hash:\n%s", &said)
+		}
+
+		// A machine to work in reaches no cache.
+		decide(t, func(script string) string { return guest(t, other, "sh", "-c", script) }, []check{
+			{false, "ls " + cacheMount + "/t"},
+			{false, "ls /mnt/term" + top.cache()},
+		})
 	})
 }

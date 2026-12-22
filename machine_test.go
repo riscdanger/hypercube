@@ -253,6 +253,9 @@ env X_KEY=a-secret
 		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" +
 		"dir '" + dir + "/.hypercube/vm/x9/layer:#L:ro'\n" +
 		`dir './.hypercube/x9/project:#L:up'
+` +
+		"dir " + dir + "/.hypercube/cache:/mnt/cache:rw\n" +
+		`bind '/mnt/cache:#L/srv:c'
 cwd . ro
 deny read ./.env
 deny read ./.hypercube/x9/home
