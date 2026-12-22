@@ -252,6 +252,7 @@ func TestBuildCaches(t *testing.T) {
 def gems():
     return layer(build = [sh("ls " + GEMS)])
 `, 0o644)
+	withStdDir(t, dir)
 	project := t.TempDir()
 	writeFile(t, filepath.Join(project, projectCubeFile), `load("gems.star", "gems")
 hyper9(layers = [gems()], build = [sh("ls " + cache("project"))])

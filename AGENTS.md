@@ -125,7 +125,8 @@ With both, Claude Code sends the key, and the key's route is the one it is told.
 
 ## Modules
 
-A module is a Starlark file of `modules/`, which a schematic or a project's `HYPER9.star` loads by its name: `load("go.star", "go")`.
+`git`, `go`, and `forgejo` are standard: every schematic and project file has their exports without a load, so it calls `git()`, `go(...)`, or `forgejo(...)` directly.
+Any other module is a Starlark file of `modules/` loaded by name: `load("docker.star", "DOCKER_HOSTS")`.
 It has what a file has but `hyper9`, and `layer(...)`, which takes what `hyper9` does, every argument optional, but `credentials`.
 A module's function returns a `layer` for `hyper9(layers = [...])`: `hyper9(layers = [git(), go("1.27.5")])`.
 It can also return a route for `hyper9(routes = [...])`, as `forgejo.star` does.
@@ -137,7 +138,7 @@ Each line is from the file that says it: `print -l` shows `modules/go.star` abov
   A build works on a copy of `go.mod` and `go.sum`: Go writes `go.sum` the hashes it lacks, and the project is read-only there.
   In the machine, a module the layer lacks comes through MANIFOLD, by the routes `goproxy` and `gosumdb`, checked against the database, and lasts that run. The machine reaches `net` too: `GO_HOSTS`, Go's site, proxy, checksum database and documentation.
 - `git.star`: `git(name = None, email = None, net = GIT_HOSTS)`, git, committing as the name and email given, or else as the host's git user, and reaching `net` by HTTPS: `GIT_HOSTS`, the hosts code is on, GitHub, GitLab, Bitbucket, SourceForge and Launchpad. The machine has no key or token for them.
-- `docker.star`: hosts alone, for a cube's `net`: `DOCKER_HOSTS`, Docker's registry, and `REGISTRY_HOSTS`, the other registries of containers. No module installs a program for them yet: `hyper9(net = DOCKER_HOSTS + REGISTRY_HOSTS)`.
+- `docker.star`: hosts alone, for a cube's `net`: `DOCKER_HOSTS`, Docker's registry, and `REGISTRY_HOSTS`, the other registries of containers. It is not standard, so load it to use them: `load("docker.star", "DOCKER_HOSTS", "REGISTRY_HOSTS")`, then `hyper9(net = DOCKER_HOSTS + REGISTRY_HOSTS)`. No module installs a program for them yet.
 - `forgejo.star`: `forgejo(server, private = [], name = "forge", build = True)`: a route to a Forgejo server for private Git and Go modules, with its token in gopass as the secret `name`. `private` are the Go module hosts the machine and its builds reach directly. This is temporary while the projects are private: remove its route entry from a schematic when they are public.
 
 A module has its own hosts: a list by a name of its own, `GO_HOSTS` in `go.star`, which is the default of its function's `net`, so that `net = []` brings none and `net = GO_HOSTS + [...]` more.

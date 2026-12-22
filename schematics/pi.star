@@ -13,8 +13,6 @@
 # permission system. A project's own HYPER9.star adds to it: hosts
 # through routes, tools and files through build steps.
 
-load("forgejo.star", "forgejo")
-
 hyper9(
     run = ["sh"],
     memory = "4G",

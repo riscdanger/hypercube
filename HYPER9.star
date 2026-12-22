@@ -15,9 +15,6 @@
 # AGENTS.md, under Cubes, says what each word here does, and modules/ what
 # each module's function does.
 
-load("git.star", "git")
-load("go.star", "go")
-
 hyper9(
     layers = [git(), go("1.27.5", tools = [
         "golang.org/x/tools/cmd/goimports@latest",

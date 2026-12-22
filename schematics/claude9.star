@@ -8,8 +8,6 @@
 #
 # AGENTS.md, under Cubes, says what each word here does.
 
-load("forgejo.star", "forgejo")
-
 hyper9(
     run = ["claude"],
     memory = "4G",

@@ -1,7 +1,6 @@
 # forgejo.star: a Forgejo Git host for private repositories and the Go
 # modules among them, through MANIFOLD, with a token kept in gopass.
 #
-#   load("forgejo.star", "forgejo")
 #   hyper9(routes = [forgejo("https://git.assembly.forum", private = ["quorum.dev"])])
 #
 # This is temporary while the projects are private: the one route entry in

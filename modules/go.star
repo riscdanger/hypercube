@@ -2,7 +2,6 @@
 # go.mod names, Go's programs a project works with, and the hosts Go
 # reaches.
 #
-#   load("go.star", "go")
 #   hyper9(layers = [go("1.27.5")])
 #   hyper9(layers = [go("1.27.5", tools = ["golang.org/x/tools/cmd/goimports@latest"])])
 #   hyper9(layers = [go("1.27.5", net = [])])
@@ -65,7 +64,9 @@ GOARCH = {"aarch64": "arm64", "x86_64": "amd64"}
 GOMODCACHE = "/usr/local/gomod"
 
 # Where the build keeps them for the next, as Go lays out its own cache.
-SHARED = cache("gomod")
+# Registered when go() is called, so loading the module names no cache.
+def _shared():
+    return cache("gomod")
 
 # Go's checksum database, by its name alone: Go takes it from a proxy that
 # serves it, and else from the database itself, so the build reaches both.
@@ -96,7 +97,7 @@ def _tool(tool):
     return (
         "GOTOOLCHAIN=local GOFLAGS=-modcacherw CGO_ENABLED=0 GOBIN=/usr/local/bin " +
         "GOMODCACHE=%s GOCACHE=%s " % (TOOLS_MODCACHE, TOOLS_BUILD) +
-        "GOPROXY=file://%s/cache/download,https://proxy.golang.org GOSUMDB=%s " % (SHARED, SUMDB) +
+        "GOPROXY=file://%s/cache/download,https://proxy.golang.org GOSUMDB=%s " % (_shared(), SUMDB) +
         "go install " + tool
     )
 
@@ -104,6 +105,7 @@ def go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS):
     """Go of the version given; with modules, the modules go.mod names; the
     tools, each a package@version, in /usr/local/bin; and net, the hosts
     the machine reaches."""
+    shared = _shared() if modules or tools else ""
     sums = sha256 if sha256 != None else RELEASES.get(version)
     if sums == None:
         fail("go.star pins no hashes for Go %s: give them, go(%r, sha256 = {...}), from https://go.dev/dl/" % (version, version))
@@ -131,11 +133,11 @@ def go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS):
         steps.append(sh("[ ! -f go.sum ] || cp go.sum %s" % MODSUM))
         steps.append(sh(
             "[ ! -f go.mod ] || " + env +
-            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s " % SHARED + download,
+            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s " % shared + download,
         ))
         steps.append(sh(
             "[ ! -f go.mod ] || " + env +
-            "GOPROXY=file://%s/cache/download GOMODCACHE=%s " % (SHARED, GOMODCACHE) + download,
+            "GOPROXY=file://%s/cache/download GOMODCACHE=%s " % (shared, GOMODCACHE) + download,
         ))
         steps.append(sh("rm -f %s %s" % (MODFILE, MODSUM)))
     if tools:
@@ -144,7 +146,7 @@ def go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS):
         # then neither they nor the tools' build is the layer's.
         steps.append(sh(
             "mkdir -p %s/cache/download && cp -R %s/cache/download/. %s/cache/download/ && rm -rf %s %s" %
-            (SHARED, TOOLS_MODCACHE, SHARED, TOOLS_MODCACHE, TOOLS_BUILD),
+            (shared, TOOLS_MODCACHE, shared, TOOLS_MODCACHE, TOOLS_BUILD),
         ))
     return layer(
         env = {

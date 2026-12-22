@@ -27,6 +27,38 @@ func cubed(t *testing.T, src string) (machine, build string, credentials []strin
 	return machine, build, c.credentials
 }
 
+// withStd adds the preloaded modules to a test's module set.
+func withStd(t *testing.T, modules fstest.MapFS) fstest.MapFS {
+	t.Helper()
+	for _, name := range preloadedModules {
+		if _, ok := modules[name]; ok {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(modulesDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		modules[name] = &fstest.MapFile{Data: src}
+	}
+	return modules
+}
+
+// withStdDir puts the preloaded modules in a test's hypercube directory.
+func withStdDir(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range preloadedModules {
+		path := filepath.Join(dir, modulesDir, name)
+		if _, err := os.Stat(path); err == nil {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(modulesDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, string(src), 0o644)
+	}
+}
+
 func TestCube(t *testing.T) {
 	const sum = "395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6"
 	machine, build, credentials := cubed(t, `
@@ -299,6 +331,7 @@ def base():
 		"run.star":   {Data: []byte(`def r(): return layer(run = ["claude"])`)},
 		"wrong.star": {Data: []byte(`x = 1 // 0`)},
 	}
+	modules = withStd(t, modules)
 	c, err := evalProjectCube([]byte(`
 load("tool.star", "tool")
 hyper9(
@@ -390,6 +423,7 @@ def gems():
 `)},
 		"specs.star": {Data: []byte(`SPECS = cache("specs")`)},
 	}
+	modules = withStd(t, modules)
 	const src = `load("gems.star", "gems")
 hyper9(run = ["sh"], layers = [gems()], build = [apk("git"), sh("ls " + cache("b") + " " + cache("a") + " " + cache("a"))])
 after = cache("after")
@@ -556,6 +590,7 @@ func TestCubeRoutes(t *testing.T) {
 		"api.star":  {Data: []byte(`def api(): return layer(routes = [route("api", "https://old.example.com", env = {"OLD": "{url}"})])`)},
 		"keys.star": {Data: []byte(`def keys(): return layer(routes = [route("k", "https://example.com", headers = {"x-key": credential("HOME")})])`)},
 	}
+	modules = withStd(t, modules)
 	c, err := evalCube("x9", []byte(`
 load("api.star", "api")
 hyper9(
@@ -649,7 +684,6 @@ hyper9(
 // private Go hosts; only a schematic can include it.
 func TestForgejo(t *testing.T) {
 	c, err := evalCube("x9", []byte(`
-load("forgejo.star", "forgejo")
 hyper9(
     run = ["sh"],
     routes = [forgejo("https://git.example.com/", private = ["example.com", "*.internal.example"])],
@@ -690,10 +724,53 @@ hyper9(
 		}
 	}
 	if _, err := evalProjectCube([]byte(`
-load("forgejo.star", "forgejo")
 hyper9(routes = [forgejo("https://git.example.com")])
 `), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
 		t.Errorf("a project's forgejo route: %v", err)
+	}
+}
+
+// The standard helpers need no load; docker stays a module to load, and
+// another module still loads by name.
+func TestStandardPrelude(t *testing.T) {
+	c, err := evalCube("x9", []byte(`
+hyper9(
+    run = ["sh"],
+    layers = [git(), go("1.27.5")],
+    routes = [forgejo("https://git.example.com", private = ["example.com"])],
+)
+`), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.gitIdentity || !c.layered {
+		t.Errorf("the standard helpers made a cube with git identity %v and layers %v", c.gitIdentity, c.layered)
+	}
+	var routes []string
+	for _, r := range c.routes {
+		routes = append(routes, r.name)
+	}
+	for _, want := range []string{"forge", "goproxy", "gosumdb"} {
+		if !slices.Contains(routes, want) {
+			t.Errorf("the routes are %q, with no %q", routes, want)
+		}
+	}
+	if _, err := evalProjectCube([]byte(`hyper9(layers = [git()])`), os.DirFS(modulesDir)); err != nil {
+		t.Errorf("a project's standard git: %v", err)
+	}
+	if _, err := evalProjectCube([]byte(`hyper9(net = DOCKER_HOSTS)`), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "undefined: DOCKER_HOSTS") {
+		t.Errorf("docker is not standard, but its hosts: %v", err)
+	}
+	if _, err := evalProjectCube([]byte(`load("docker.star", "DOCKER_HOSTS")
+hyper9(net = DOCKER_HOSTS)`), os.DirFS(modulesDir)); err != nil {
+		t.Errorf("docker's own load: %v", err)
+	}
+	modules := withStd(t, fstest.MapFS{
+		"custom.star": {Data: []byte(`def custom(): return layer(env = {"CUSTOM": "1"})`)},
+	})
+	if _, err := evalProjectCube([]byte(`load("custom.star", "custom")
+hyper9(layers = [custom()])`), modules); err != nil {
+		t.Errorf("a custom module: %v", err)
 	}
 }
 
@@ -704,6 +781,7 @@ func TestReadonly(t *testing.T) {
 	modules := fstest.MapFS{
 		"docs.star": {Data: []byte(`def docs(): return layer(readonly = ["docs", "LICENSE"])`)},
 	}
+	modules = withStd(t, modules)
 	c, err := evalProjectCube([]byte(`
 load("docs.star", "docs")
 hyper9(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), modules)
@@ -779,6 +857,7 @@ func TestCubeSecrets(t *testing.T) {
 	modules := fstest.MapFS{
 		"kept.star": {Data: []byte(`def kept(): return layer(routes = [route("k", "https://example.com", swap = {"x-key": secret("k")})])`)},
 	}
+	modules = withStd(t, modules)
 	c, err := evalCube("x9", []byte(`
 KEY = secret("api", prefix = "Bearer ", login = "The settings page makes one.")
 hyper9(

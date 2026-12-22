@@ -432,15 +432,29 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 		made, err = plan(parts)
 		return starlark.None, err
 	}
+	load := loader(modules)
 	thread := &starlark.Thread{
 		Name:  file,
 		Print: func(_ *starlark.Thread, msg string) { fmt.Fprintln(os.Stderr, msg) },
-		Load:  loader(modules),
+		Load:  load,
 	}
 	thread.SetMaxExecutionSteps(maxSteps)
 	caches := map[string]bool{}
 	thread.SetLocal(cachesLocal, caches)
 	globals := predeclared()
+	if modules != nil {
+		for _, name := range preloadedModules {
+			names, err := load(thread, name)
+			if err != nil {
+				return nil, err
+			}
+			for n, v := range names {
+				if _, ok := globals[n]; !ok {
+					globals[n] = v
+				}
+			}
+		}
+	}
 	globals["hyper9"] = starlark.NewBuiltin("hyper9", define)
 	_, err := starlark.ExecFileOptions(starlarkOptions, thread, file, src, globals)
 	if evalErr := (*starlark.EvalError)(nil); errors.As(err, &evalErr) {
@@ -458,6 +472,11 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 
 // A module's name is that of a file of modulesDir, and no path.
 var moduleName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*\.star$`)
+
+// preloadedModules are the standard helpers every schematic and project
+// file has without a load: git, Go and the Forgejo route. Docker's hosts
+// stay a module to load.
+var preloadedModules = []string{"git.star", "go.star", "forgejo.star"}
 
 // loader returns the load() of a file: a module of modules, by its name,
 // run once however many times it is loaded. A module has what a file has

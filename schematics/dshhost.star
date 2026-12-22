@@ -11,8 +11,6 @@
 # The machine has no network of its own beyond its forge route, which adds
 # quorum.dev for Go's module metadata. A project's cube adds further hosts.
 
-load("forgejo.star", "forgejo")
-
 hyper9(
     run = ["node", "/root/dsh-daemon.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"],
 

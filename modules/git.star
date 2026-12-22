@@ -1,7 +1,6 @@
 # git.star: git, in a layer of a harness's machine, who commits with it,
 # and the hosts it reaches.
 #
-#   load("git.star", "git")
 #   hyper9(layers = [git()])
 #   hyper9(layers = [git(name = "Build Bot", email = "bot@example.com")])
 #   hyper9(layers = [git(net = [])])
