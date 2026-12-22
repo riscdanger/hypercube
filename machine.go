@@ -358,14 +358,20 @@ func (m *machine) buildPlan() (plans.Builder, error) {
 	if err != nil {
 		return plans.Builder{}, err
 	}
+	var p plans.Builder
 	if c != nil {
-		return m.rooted(c.build)
+		if p, err = m.rooted(c.build); err != nil {
+			return p, err
+		}
+	} else {
+		if p, err = readPlan(m.file(buildPlanFile), path.Join(schematicsDir, m.name, buildPlanFile)); err != nil {
+			return p, err
+		}
+		if p, err = m.rooted(p); err != nil {
+			return p, err
+		}
 	}
-	p, err := readPlan(m.file(buildPlanFile), path.Join(schematicsDir, m.name, buildPlanFile))
-	if err != nil {
-		return p, err
-	}
-	return m.rooted(p)
+	return m.routedBuild(p)
 }
 
 // plan returns the machine's plan, a layer at a time: the schematic's
@@ -490,6 +496,23 @@ func (m *machine) routes() ([]route, error) {
 	return made, nil
 }
 
+// buildRoutes returns the routes a layer's build reaches: those whose
+// schematic names build = True, when their credentials and secrets are
+// there.
+func (m *machine) buildRoutes() ([]route, error) {
+	routes, err := m.routes()
+	if err != nil {
+		return nil, err
+	}
+	var made []route
+	for _, r := range routes {
+		if r.build {
+			made = append(made, r)
+		}
+	}
+	return made, nil
+}
+
 // routed returns p with what lets the machine reach its routes: the
 // gateway's port of the host's loopback, and each route's variables, with
 // the route's URL where a value has routeURL, and the token of its secret
@@ -501,18 +524,38 @@ func (m *machine) routed(p plans.Builder) (plans.Builder, error) {
 	if err != nil || len(routes) == 0 {
 		return p, err
 	}
+	return m.routedRoutes(p, routes)
+}
+
+// routedBuild is routed for the routes a layer's build reaches.
+func (m *machine) routedBuild(p plans.Builder) (plans.Builder, error) {
+	routes, err := m.buildRoutes()
+	if err != nil || len(routes) == 0 {
+		return p, err
+	}
+	return m.routedRoutes(p, routes)
+}
+
+// routedRoutes returns p with the gateway's port and the routes given: the
+// route's variables, with routeURL and routeToken replaced, and the hosts
+// its net names.
+func (m *machine) routedRoutes(p plans.Builder, routes []route) (plans.Builder, error) {
 	port := 0
 	if m.gateway != nil {
 		port = m.gateway.Port()
 	}
 	p = p.From(added + ", MANIFOLD").NetAllow("tcp!127.0.0.1!" + strconv.Itoa(port))
 	for _, r := range routes {
+		for _, n := range r.net {
+			p = p.From(r.from + ", route " + r.name).NetAllow(n)
+		}
 		at := manifold.RouteURL(manifold.Placeholder, r.name)
 		if m.gateway != nil {
 			at = m.gateway.URL(r.name)
 		}
 		token := ""
 		if s := r.secret(); s != nil {
+			var err error
 			if token, err = m.token(s.name); err != nil {
 				return p, err
 			}
@@ -535,6 +578,23 @@ func (m *machine) serve() (stop func(), err error) {
 	if err != nil || len(routes) == 0 {
 		return stop, err
 	}
+	return m.serveRoutes(routes)
+}
+
+// serveBuild starts MANIFOLD on the routes a layer's build reaches.
+func (m *machine) serveBuild() (stop func(), err error) {
+	stop = func() {}
+	routes, err := m.buildRoutes()
+	if err != nil || len(routes) == 0 {
+		return stop, err
+	}
+	return m.serveRoutes(routes)
+}
+
+// serveRoutes starts MANIFOLD on the routes given, when there are any, for
+// a plan to name and a machine to reach, and returns what ends it.
+func (m *machine) serveRoutes(routes []route) (stop func(), err error) {
+	stop = func() {}
 	var all []manifold.Route
 	for _, r := range routes {
 		headers := http.Header{}

@@ -118,6 +118,11 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 		fmt.Fprintf(m.stderr, "hypercube: %s is built: build -f builds its layer again\n", m.name)
 		return nil
 	}
+	stop, err := m.serveBuild()
+	if err != nil {
+		return err
+	}
+	defer stop()
 	// Before the layer is emptied: a schematic with an error leaves it.
 	cmd, err := m.buildCommand(ctx)
 	if err != nil {
@@ -187,7 +192,7 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 	if strings.Contains(m.top, ":") {
 		return own, fmt.Errorf("hypercube is in %s, and a plan's dir line can't name a path with a ':'", m.top)
 	}
-	return m.hidden(plans.New().From(added).
+	p, err := m.hidden(plans.New().From(added).
 		Dir(m.shared(baseDir), "#L", plans.RO).
 		Dir(m.shared(m.name, layerDir), "#L", plans.RO).
 		Dir(m.shared(toolsDir), "#L", plans.RO).
@@ -202,6 +207,10 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 		Timeout("30m").
 		Env("HOME", "/tmp").
 		Layer(own).From(added))
+	if err != nil {
+		return p, err
+	}
+	return m.routedBuild(p)
 }
 
 // projectWants returns what the stamp of the project's layer holds when
@@ -281,6 +290,11 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if err := m.prepareBuild(ctx, c); err != nil {
 		return err
 	}
+	stop, err := m.serveBuild()
+	if err != nil {
+		return err
+	}
+	defer stop()
 	if err := empty(stamp, m.vm(projectDir)); err != nil {
 		return err
 	}

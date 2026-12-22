@@ -606,6 +606,52 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// A route that names build reaches the machines that build layers, with
+// its env and its extra hosts; one that names none stays with machines.
+func TestBuildRoutes(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, schematicsDir, "x9.star"), `cube(
+    run = ["sh"],
+    routes = [
+        route("built", "https://built.example.com", env = {"BUILT": "{url}"},
+              build = True, net = ["private.example.com"]),
+        route("machine", "https://machine.example.com", env = {"MACHINE": "{url}"}),
+    ],
+)`, 0o644)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, projectCubeFile), `cube(build = [sh("true")])`, 0o644)
+	m := &machine{top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9",
+		env: func(string) string { return "" }}
+	stop, err := m.serveBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	p, err := m.projectPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.ToPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "netallow tcp!private.example.com!443") {
+		t.Errorf("the build does not reach the route's net:\n%s", got)
+	}
+	if !strings.Contains(got, "env BUILT=http://127.0.0.1:") {
+		t.Errorf("the build has no route URL:\n%s", got)
+	}
+	if strings.Contains(got, "MACHINE") || strings.Contains(got, "machine.example.com") {
+		t.Errorf("the build has a route that does not name build:\n%s", got)
+	}
+}
+
 // claude9 keeps an API key on the host: with one there, the machine has
 // the route to Claude's API and a word in the key's place; with none, it
 // has neither, and a token is the machine's as before.

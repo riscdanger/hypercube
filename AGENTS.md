@@ -86,12 +86,14 @@ So can a project's lines: an `AGENTS.plan`, h9's lines on top of the schematic's
 
 ## MANIFOLD
 
-MANIFOLD is a gateway on the host, package `manifold`, which `hypercube run` starts beside a machine that has routes, and ends with it.
+MANIFOLD is a gateway on the host, package `manifold`, which hypercube starts beside a machine that has routes, and beside a layer's build for the routes that name `build = True`, and ends with it.
 A route is a name and one host: `route("goproxy", "https://proxy.golang.org", env = {"GOPROXY": "{url}"})`.
 The machine reaches it at a URL of the host's loopback, `http://127.0.0.1:PORT/TOKEN/goproxy`, and a request there goes to the route's host over HTTPS, as the path and query that follow the route's name, and to no other host, whatever the request says.
 
 - `to`: an `https://` URL, a host and, if any, the path every request's path follows.
   That path is a fence: a request with a `.` or a `..` in its path, however spelled, goes to no host.
+- `build`: `True` makes the route available to the machines that build layers as well as to the machine; the default is `False`.
+- `net`: hosts or h9 patterns the machine and its builds also reach when the route is made, besides the gateway's own port.
 - `env`: the machine's variables that tell a program where the route is, `{url}` in a value being the route's URL. They go on top of the cubes' `env`.
   A variable a route sets is the route's: the machine gets no credential of that name beside it.
 - `headers`: what the gateway sets on each request, in place of the machine's own of those names: a string, or `credential("NAME", prefix = "")`, the host's variable, read when the machine starts, after the prefix: `credential("TOKEN", prefix = "Bearer ")`.

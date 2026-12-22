@@ -97,6 +97,8 @@ type route struct {
 	headers []header    // set on each request, in the order the dict has them
 	swaps   []swap      // where its secret goes in place of the token, in the order the dict has them
 	from    string      // the file that calls route()
+	build   bool        // whether a layer's build reaches it too
+	net     []string    // extra hosts the machine and its builds reach when the route is made
 }
 
 func (r route) String() string        { return "route(" + r.name + ")" }
@@ -185,13 +187,18 @@ func (c credential) Freeze()               {}
 func (c credential) Truth() starlark.Bool  { return true }
 func (c credential) Hash() (uint32, error) { return 0, errors.New("unhashable type: credential") }
 
-// routeFn is route(name, to, env={}, headers={}, swap={}): requests to the
-// route's URL go to to, an https URL, with headers set on them, and the
-// secret of swap in the headers swap names, where they hold its token.
+// routeFn is route(name, to, env={}, headers={}, swap={}, build=False,
+// net=[]): requests to the route's URL go to to, an https URL, with headers
+// set on them, and the secret of swap in the headers swap names, where they
+// hold its token. build makes the route available to layer builds too, and
+// net are other hosts the machine and its builds reach when the route is
+// made.
 func routeFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var name, to string
 	var env, headers, swaps *starlark.Dict
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "to", &to, "env?", &env, "headers?", &headers, "swap?", &swaps); err != nil {
+	var build bool
+	var net *starlark.List
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "to", &to, "env?", &env, "headers?", &headers, "swap?", &swaps, "build?", &build, "net?", &net); err != nil {
 		return nil, err
 	}
 	if !manifold.ValidName(name) {
@@ -207,7 +214,12 @@ func routeFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, 
 	if err := manifold.ValidTarget(u); err != nil {
 		return nil, fmt.Errorf("route: %s: to: %w", name, err)
 	}
-	r := route{name: name, to: u, from: thread.CallFrame(1).Pos.Filename()}
+	r := route{name: name, to: u, from: thread.CallFrame(1).Pos.Filename(), build: build}
+	if net != nil {
+		if r.net, err = patterns("net", net); err != nil {
+			return nil, fmt.Errorf("route: %s: %w", name, err)
+		}
+	}
 	if env != nil {
 		for _, item := range env.Items() {
 			k, ok := starlark.AsString(item[0])

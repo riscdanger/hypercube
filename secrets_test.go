@@ -94,6 +94,44 @@ const secretRoute = `
         route("docs", "https://docs.example.com", env = {"DOCS": "{url}"}),
     `
 
+// A route a build names gets the same token in the build's plan, and the
+// secret itself stays with the gateway.
+func TestBuildRouteSecret(t *testing.T) {
+	m, _ := secretive(t, `
+        route("api", "https://api.example.com", env = {"API_URL": "{url}", "API_TOKEN": "{token}"},
+              build = True,
+              swap = {"authorization": secret("api", prefix = "Bearer ")}),
+    `)
+	gopass, store := standIn(t)
+	writeFile(t, filepath.Join(store, "manifold/api/tester"), "the-real-secret\nurl: https://api.example.com\n", 0o600)
+	m.gopass = gopass
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, projectCubeFile), `cube(build = [sh("true")])`, 0o644)
+	m.dir = project
+	stop, err := m.serveBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	p, err := m.projectPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.ToPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "env API_TOKEN=manifold:api:tester") || !strings.Contains(got, "env API_URL=http://127.0.0.1:") {
+		t.Errorf("the build's route has no token and URL:\n%s", got)
+	}
+	if strings.Contains(got, "the-real-secret") {
+		t.Errorf("the build's plan holds the secret:\n%s", got)
+	}
+}
+
 // A route with a secret is made when gopass keeps the secret, and the
 // machine has its token: the plan holds no secret, and making it decrypts
 // none. The secret is read for the gateway, and goes to the URL its entry
