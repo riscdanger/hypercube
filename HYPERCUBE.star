@@ -2,7 +2,8 @@
 # harness that works on it, and the layer it builds on the harness's root:
 # git, committing as the host's git user, and Go, the version go.mod names,
 # with the modules go.mod names and what bin/test runs, goimports and
-# staticcheck, so that bin/fmt and bin/test run in the machine.
+# staticcheck, so that bin/fmt and bin/test run in the machine. Each brings
+# the hosts of its kind: where code is, and Go's.
 #
 #   bin/cube build claude9      builds, last, the layer the steps make,
 #                               when they or the harness's layer have

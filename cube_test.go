@@ -389,10 +389,31 @@ cube(layers = [git(), go("1.27.5")])
 	}
 	machine, _ := c.machine.ToPlan()
 	build, _ := c.build.ToPlan()
-	for _, want := range []string{"\nenv GOPROXY=off\n", "\nenv GOTOOLCHAIN=local\n"} {
+	// In the machine, Go is the layer's and no other, and the hosts are
+	// each module's own: where code is, and Go's.
+	for _, want := range []string{
+		"\nenv GOTOOLCHAIN=local\n",
+		"\n# modules/git.star\nnetallow tcp!github.com!443\nnetallow tcp!*.github.com!443\n",
+		"\n# modules/go.star\nnetallow tcp!golang.org!443\nnetallow tcp!proxy.golang.org!443\nnetallow tcp!sum.golang.org!443\nnetallow tcp!pkg.go.dev!443\nnetallow tcp!goproxy.io!443\n",
+	} {
 		if !strings.Contains(machine, want) {
 			t.Errorf("the machine's lines have no %q:\n%s", want, machine)
 		}
+	}
+	// What the layer lacks, Go fetches through MANIFOLD, and checks: the
+	// proxy and the checksum database are routes, and no line of a file.
+	if strings.Contains(machine, "GOPROXY") || strings.Contains(machine, "GOSUMDB") {
+		t.Errorf("a file's lines say where Go's proxy is, and the gateway isn't yet:\n%s", machine)
+	}
+	var routes []string
+	for _, r := range c.routes {
+		routes = append(routes, fmt.Sprint(r.name, " ", r.to, " ", r.env, " ", r.from))
+	}
+	if want := []string{
+		"goproxy https://proxy.golang.org [[GOPROXY {url}]] modules/go.star",
+		"gosumdb https://sum.golang.org [[GOSUMDB sum.golang.org {url}]] modules/go.star",
+	}; !slices.Equal(routes, want) {
+		t.Errorf("go()'s routes are %q, not %q", routes, want)
 	}
 	for _, want := range []string{
 		"'mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- git'",
@@ -400,10 +421,14 @@ cube(layers = [git(), go("1.27.5")])
 		"'go version'",
 		// Every module of the graph, into the shared cache, and from it
 		// into the layer, each checked against go.sum, or else the
-		// checksum database, through the proxy.
-		"GOSUMDB=''sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'' GOPROXY=https://proxy.golang.org GOMODCACHE=/srv/gomod go mod download all'",
-		"GOSUMDB=''sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'' GOPROXY=file:///srv/gomod/cache/download GOMODCACHE=/usr/local/gomod go mod download all'",
+		// checksum database, which the build reaches itself: on a copy
+		// of go.mod and go.sum, since Go writes go.sum what it lacks and
+		// the project is read-only.
+		"'[ ! -f go.mod ] || cp go.mod /tmp/project.mod' '[ ! -f go.sum ] || cp go.sum /tmp/project.sum' ",
+		"GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org GOMODCACHE=/srv/gomod go mod download -modfile=/tmp/project.mod all' ",
+		"GOSUMDB=sum.golang.org GOPROXY=file:///srv/gomod/cache/download GOMODCACHE=/usr/local/gomod go mod download -modfile=/tmp/project.mod all' 'rm -f /tmp/project.mod /tmp/project.sum'",
 		"netallow tcp!proxy.golang.org!443",
+		"netallow tcp!sum.golang.org!443",
 	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("the build's lines have no %q:\n%s", want, build)
@@ -411,6 +436,18 @@ cube(layers = [git(), go("1.27.5")])
 	}
 	if !c.gitIdentity {
 		t.Error("git() passes no identity")
+	}
+	// With net = [], a module adds no host: what is left is the routes'.
+	c, err = evalProjectCube([]byte(`
+load("git.star", "git")
+load("go.star", "go")
+cube(layers = [git(net = []), go("1.27.5", net = [])])
+`), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine, _ := c.machine.ToPlan(); strings.Contains(machine, "netallow tcp!") || !strings.Contains(machine, "\nnet outbound\n") {
+		t.Errorf("with net = [], the modules' lines are:\n%s", machine)
 	}
 	c, err = evalProjectCube([]byte(`
 load("git.star", "git")
@@ -424,6 +461,132 @@ cube(layers = [git(name = "Bot", email = "bot@example.com")])
 	}
 	if _, err := evalProjectCube([]byte(`load("go.star", "go")`+"\ncube(layers = [go('0.0.1')])"), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "pins no hashes") {
 		t.Errorf("Go of a version with no hashes: %v", err)
+	}
+}
+
+// domains.star's lists are hosts and patterns a cube's net takes, each of
+// them once.
+func TestDomains(t *testing.T) {
+	for _, list := range []string{"CLAUDE", "CODE_HOSTING", "DOCKER", "REGISTRIES", "GO"} {
+		c, err := evalProjectCube([]byte(`load("domains.star", "`+list+`")`+"\ncube(net = "+list+`, env = {"N": str(len(`+list+`))})`), os.DirFS(modulesDir))
+		if err != nil {
+			t.Errorf("%s: %v", list, err)
+			continue
+		}
+		machine, _ := c.machine.ToPlan()
+		if got := strings.Count(machine, "\nnetallow tcp!"); got == 0 || !strings.Contains(machine, fmt.Sprintf("\nenv N=%d\n", got)) {
+			t.Errorf("%s is %d hosts, and not as many names:\n%s", list, got, machine)
+		}
+	}
+	c, err := evalProjectCube([]byte(`load("domains.star", "DOCKER", "CODE_HOSTING")`+"\ncube(net = DOCKER + CODE_HOSTING)"), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, _ := c.machine.ToPlan()
+	for _, want := range []string{"\nnetallow tcp!dhi.io!443\nnetallow tcp!dhi.io!80\n", "\nnetallow tcp!*.docker.com!443\n", "\nnetallow tcp!*.githubusercontent.com!443\n"} {
+		if !strings.Contains(machine, want) {
+			t.Errorf("no %q in:\n%s", want, machine)
+		}
+	}
+}
+
+// A cube's routes are what its machine reaches through MANIFOLD: each a
+// name, an https URL, the variables that tell the machine the route's
+// URL, and the headers the gateway sets there, a credential of the host's
+// among them. A machine with routes has a network, and no host for them:
+// the gateway's port is machine.routed's to add, when there is a gateway.
+// The later route of a name is in place of the earlier.
+func TestCubeRoutes(t *testing.T) {
+	modules := fstest.MapFS{
+		"api.star":  {Data: []byte(`def api(): return layer(routes = [route("api", "https://old.example.com", env = {"OLD": "{url}"})])`)},
+		"keys.star": {Data: []byte(`def keys(): return layer(routes = [route("k", "https://example.com", headers = {"x-key": credential("HOME")})])`)},
+	}
+	c, err := evalCube("x9", []byte(`
+load("api.star", "api")
+cube(
+    run = ["sh"],
+    layers = [api()],
+    credentials = ["OTHER"],
+    routes = [
+        route("plain", "https://example.com"),
+        route(
+            name = "api",
+            to = "https://api.example.com/v1/",
+            env = {"API_URL": "{url}", "API_DOCS": "{url}/docs"},
+            headers = {"authorization": credential("API_TOKEN", prefix = "Bearer "), "x-version": "2"},
+        ),
+    ],
+)`), modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range c.routes {
+		got = append(got, fmt.Sprint(r.name, " ", r.to, " ", r.env, " ", r.headers, " ", r.credentials(), " ", r.from))
+	}
+	if want := []string{
+		"api https://api.example.com/v1/ [[API_URL {url}] [API_DOCS {url}/docs]] [{authorization Bearer  API_TOKEN} {x-version 2 }] [API_TOKEN] schematics/x9.star",
+		"plain https://example.com [] [] [] schematics/x9.star",
+	}; !slices.Equal(got, want) {
+		t.Errorf("the routes are\n%q, not\n%q", got, want)
+	}
+	if !slices.Equal(c.credentials, []string{"OTHER"}) {
+		t.Errorf("the machine gets the credentials %q", c.credentials)
+	}
+	machine, _ := c.machine.ToPlan()
+	if !strings.Contains(machine, "\nnet outbound\nnetallow udp!127.0.0.1!65535\n") || strings.Contains(machine, "netallow tcp!") {
+		t.Errorf("a machine of routes alone has the network:\n%s", machine)
+	}
+	for _, word := range []string{"API_URL", "API_TOKEN", "example.com", "OLD"} {
+		if strings.Contains(machine, word) {
+			t.Errorf("a file's lines hold a route's %s:\n%s", word, machine)
+		}
+	}
+
+	// A project's file has routes too, and names no variable of the
+	// host's; nor does a module's layer.
+	p, err := evalProjectCube([]byte(`cube(routes = [route("docs", "https://docs.example.com", env = {"DOCS": "{url}"}, headers = {"x-version": "2"})])`), nil)
+	if err != nil || len(p.routes) != 1 || p.routes[0].from != projectCubeFile {
+		t.Fatalf("a project's routes are %v, %v", p, err)
+	}
+	if machine, _ := p.machine.ToPlan(); !strings.Contains(machine, "net outbound\n") {
+		t.Errorf("a project of routes alone adds the lines:\n%s", machine)
+	}
+	const keyed = `route("k", "https://example.com", headers = {"x-key": credential("HOME")})`
+	if _, err := evalProjectCube([]byte(`cube(routes = [`+keyed+`])`), nil); err == nil || !strings.Contains(err.Error(), "only a schematic") {
+		t.Errorf("a project's route with a credential: %v", err)
+	}
+	if _, err := evalCube("x9", []byte(`load("keys.star", "keys")`+"\ncube(run = ['sh'], layers = [keys()])"), modules); err == nil || !strings.Contains(err.Error(), "only a schematic") {
+		t.Errorf("a module's route with a credential: %v", err)
+	}
+
+	for src, want := range map[string]string{
+		`cube(run = ["sh"], routes = ["api"])`:                                                               "not a route()",
+		`route("a/b", "https://example.com")`:                                                                "no route's name",
+		`route("A", "https://example.com")`:                                                                  "no route's name",
+		`route("a")`:                                                                                         "to",
+		`route("a", "http://example.com")`:                                                                   "not an https:// URL",
+		`route("a", "example.com")`:                                                                          "not an https:// URL",
+		`route("a", "https://")`:                                                                             "names no host",
+		`route("a", "https://example.com/?x=1")`:                                                             "more than a host and a path",
+		`route("a", "https://user:pw@example.com")`:                                                          "more than a host and a path",
+		`route("a", "https://example.com", env = {"A-B": "{url}"})`:                                          "not a variable's name",
+		`route("a", "https://example.com", env = {"A": "1\n2"})`:                                             "a line of text",
+		`route("a", "https://example.com", env = {"A": 1})`:                                                  "a line of text",
+		`route("a", "https://example.com", headers = {"host": "x"})`:                                         "gateway's own header",
+		`route("a", "https://example.com", headers = {"a b": "x"})`:                                          "no header's name",
+		`route("a", "https://example.com", headers = {"x": 1})`:                                              "not a string or a credential()",
+		`route("a", "https://example.com", headers = {"x": "1\n2"})`:                                         "newline",
+		`route("a", "https://example.com", headers = {"x": credential("K", "1\n2")})`:                        "newline",
+		`credential("A=b")`:                                                                                  "no variable's name",
+		`cube(run = ["sh"], credentials = ["K"], routes = [` + strings.Replace(keyed, "HOME", "K", 1) + `])`: "one or the other",
+	} {
+		_, err := evalCube("x9", []byte(src), nil)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
+		} else if strings.Contains(err.Error(), "user:pw") {
+			t.Errorf("%s\ngives an error with the URL's password: %v", src, err)
+		}
 	}
 }
 
@@ -477,11 +640,12 @@ cube(layers = [go("1.27.5", modules = False, tools = ["example.com/cmd/a@v1.0.0"
 	}
 	build, _ := c.build.ToPlan()
 	const install = "'GOTOOLCHAIN=local GOFLAGS=-modcacherw CGO_ENABLED=0 GOBIN=/usr/local/bin GOMODCACHE=/tmp/gotools GOCACHE=/tmp/gotools-build " +
-		"GOPROXY=file:///srv/gomod/cache/download,https://proxy.golang.org GOSUMDB=''sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'' go install "
+		"GOPROXY=file:///srv/gomod/cache/download,https://proxy.golang.org GOSUMDB=sum.golang.org go install "
 	for _, want := range []string{
 		install + "example.com/cmd/a@v1.0.0' " + install + "example.com/b@latest' ",
 		"'mkdir -p /srv/gomod/cache/download && cp -R /tmp/gotools/cache/download/. /srv/gomod/cache/download/ && rm -rf /tmp/gotools /tmp/gotools-build'\n",
 		"netallow tcp!proxy.golang.org!443",
+		"netallow tcp!sum.golang.org!443",
 	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("the build's lines have no %q:\n%s", want, build)

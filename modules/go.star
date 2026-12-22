@@ -1,19 +1,28 @@
 # go.star: Go, in a layer of a harness's machine, the modules a project's
-# go.mod names, and Go's programs a project works with.
+# go.mod names, Go's programs a project works with, and the hosts Go
+# reaches.
 #
 #   load("go.star", "go")
 #   cube(layers = [go("1.27.5")])
 #   cube(layers = [go("1.27.5", tools = ["golang.org/x/tools/cmd/goimports@latest"])])
+#   cube(layers = [go("1.27.5", net = [])])
 #
 # Go comes from its own archive, checked against the hash Go publishes:
 # https://go.dev/dl/. RELEASES pins the versions this module knows; for
 # another, give its hashes: go("1.28.0", sha256 = {"aarch64": ..., ...}).
 #
-# In the machine, Go is the toolchain to use, and fetches no other and no
-# module: the machine reaches no proxy. The modules are in the layer,
-# downloaded when it is built: every module of go.mod's graph, those the
-# tests of its modules import among them, which go mod tidy reads. After
-# a change to go.mod, build the layer again with -f.
+# In the machine, Go is the toolchain to use, and fetches no other. The
+# modules are in the layer, downloaded when it is built: every module of
+# go.mod's graph, those the tests of its modules import among them, which
+# go mod tidy reads. A module the layer lacks, Go fetches through
+# MANIFOLD, the gateway on the host: GOPROXY is the route to Go's proxy,
+# and GOSUMDB the route to its checksum database, which Go checks the
+# module against. It is the machine's for that run, in memory: after a
+# change to go.mod, build the layer again with -f.
+#
+# The machine reaches Go's hosts too, domains.star's GO: its site and its
+# documentation, and the proxy and the database by their own names. net
+# is other hosts in their place, and with [] go adds none.
 #
 # A build keeps the modules it downloads in cache("gomod"), for every
 # project's next build, and puts them in the layer from there, with the
@@ -22,10 +31,17 @@
 # another project's build left there that doesn't match fails the build.
 # The archive is kept in fetch()'s cache.
 #
+# go mod download all writes go.sum the hashes it lacks, those of the
+# modules no package of the project imports, and a build has the project
+# read-only: Go reads and writes a copy of go.mod and of go.sum instead,
+# which ends with the build. The project's go.sum is as it was.
+#
 # A tool, a package and its version, is installed in /usr/local/bin with
 # go install, from the cache where it has the modules and else from the
 # proxy, each module checked against the checksum database, and the
 # modules are kept in the cache. Its build is no part of the layer.
+
+load("domains.star", "GO")
 
 RELEASES = {
     "1.27.5": {
@@ -43,8 +59,16 @@ GOMODCACHE = "/usr/local/gomod"
 # Where the build keeps them for the next, as Go lays out its own cache.
 SHARED = cache("gomod")
 
-# Go's checksum database, through the proxy: the build reaches no other.
-SUMDB = "'sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'"
+# Go's checksum database, by its name alone: Go takes it from a proxy that
+# serves it, and else from the database itself, so the build reaches both.
+# An address here is the only one Go asks, and the proxy's answers 404,
+# which fails every module go.sum has no hash of.
+SUMDB = "sum.golang.org"
+
+# The copies of the project's go.mod and go.sum that go mod download reads
+# and writes: -modfile names the first, and Go finds the second beside it.
+MODFILE = "/tmp/project.mod"
+MODSUM = "/tmp/project.sum"
 
 # Where a tool's modules and build are while it is installed: in the
 # build's root, which the layer takes, until they are removed.
@@ -68,9 +92,10 @@ def _tool(tool):
         "go install " + tool
     )
 
-def go(version, sha256 = None, modules = True, tools = []):
-    """Go of the version given; with modules, the modules go.mod names; and
-    the tools, each a package@version, in /usr/local/bin."""
+def go(version, sha256 = None, modules = True, tools = [], net = GO):
+    """Go of the version given; with modules, the modules go.mod names; the
+    tools, each a package@version, in /usr/local/bin; and net, the hosts
+    the machine reaches."""
     sums = sha256 if sha256 != None else RELEASES.get(version)
     if sums == None:
         fail("go.star pins no hashes for Go %s: give them, go(%r, sha256 = {...}), from https://go.dev/dl/" % (version, version))
@@ -89,15 +114,22 @@ def go(version, sha256 = None, modules = True, tools = []):
         # the proxy, and then the layer's, from the cache alone.
         # -modcacherw: Go makes a cache's directories read-only, and
         # neither the layer nor the cache could be removed.
+        # -modfile: the hashes go.sum lacks go in the copy, which the
+        # first download checks against the checksum database, and the
+        # second checks the cache's modules against.
         env = "GOTOOLCHAIN=local GOFLAGS=-modcacherw GOSUMDB=%s " % SUMDB
+        download = "go mod download -modfile=%s all" % MODFILE
+        steps.append(sh("[ ! -f go.mod ] || cp go.mod %s" % MODFILE))
+        steps.append(sh("[ ! -f go.sum ] || cp go.sum %s" % MODSUM))
         steps.append(sh(
             "[ ! -f go.mod ] || " + env +
-            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s go mod download all" % SHARED,
+            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s " % SHARED + download,
         ))
         steps.append(sh(
             "[ ! -f go.mod ] || " + env +
-            "GOPROXY=file://%s/cache/download GOMODCACHE=%s go mod download all" % (SHARED, GOMODCACHE),
+            "GOPROXY=file://%s/cache/download GOMODCACHE=%s " % (SHARED, GOMODCACHE) + download,
         ))
+        steps.append(sh("rm -f %s %s" % (MODFILE, MODSUM)))
     if tools:
         steps.extend([sh(_tool(t)) for t in tools])
         # The modules the tools took from the proxy, for the next build;
@@ -109,9 +141,14 @@ def go(version, sha256 = None, modules = True, tools = []):
     return layer(
         env = {
             "GOTOOLCHAIN": "local",
-            "GOPROXY": "off",
             "GOMODCACHE": GOMODCACHE,
         },
+        net = net,
+        # By name, the database's own key is the one Go checks it with.
+        routes = [
+            route("goproxy", "https://proxy.golang.org", env = {"GOPROXY": "{url}"}),
+            route("gosumdb", "https://" + SUMDB, env = {"GOSUMDB": SUMDB + " {url}"}),
+        ],
         build = steps,
-        build_net = ["proxy.golang.org"] if modules or tools else [],
+        build_net = ["proxy.golang.org", "sum.golang.org"] if modules or tools else [],
     )

@@ -10,6 +10,7 @@ A project is the directory hypercube is run in, the one a machine works on.
 Its own `HYPERCUBE.star`, when it has one, is a cube too: what it says goes on top of the schematic's machine, and its `build` steps build a layer of its own over the harness's.
 This repository is a project too: its `HYPERCUBE.star` gives a harness's machine Go.
 The Go package beside them, with its program in `cmd/hypercube`, builds the roots, puts the plans together, and starts h9 on them.
+Package `manifold` is MANIFOLD, the gateway on the host that a machine reaches the hosts of its routes through, and that adds a credential there, outside the machine.
 
 ## Commands
 
@@ -23,6 +24,7 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
   Before a build, `go` on the host's `$PATH` builds `cubetool` from `cmd/cubetool` for the machines' Linux, in `~/.hypercube/vm/tools/`: a layer every build's root has, read-only, which runs the steps shell would say poorly.
 - `bin/cube run claude9` starts the schematic's machine on the working directory: h9 on the plan `schematics/claude9.star` makes, with the project's lines, which runs `claude`.
   Arguments after the schematic replace the plan's `run` line: `bin/cube run claude9 claude -p 'say hi'`, `bin/cube run claude9 sh`.
+  A machine with routes has MANIFOLD beside it, in the same program, from its start to its end.
   `--edit`, before the schematic, lets the machine change what the next one is made from: the project's `HYPERCUBE.star`, `AGENTS.plan` and `build.plan`, and `schematics/` and `modules/` when hypercube's directory is in the project, as in this repository. Without it they are read-only, and where they aren't, the machine can't make them.
 - `bin/cube print claude9` prints the machine's plan with every default spelled out, and what h9 builds from it. `--edit` prints it as `run --edit` starts it.
   `-l` prints its lines as h9 gets them, each run of them under the file it is from.
@@ -46,7 +48,8 @@ A schematic is a cube in [Starlark](https://github.com/google/starlark-go/blob/m
 It calls `cube` once, with arguments by name:
 
 - `run`: the program and its arguments, which the call or one of its layers has to give.
-- `net`: the hosts the machine reaches, `"example.com"` for its HTTPS port or an h9 pattern, `"tcp!example.com!22"`. With none, it has no network.
+- `net`: the hosts the machine reaches, `"example.com"` for its HTTPS port, `"*.example.com"` for every name under it, or an h9 pattern, `"tcp!example.com!22"`. With none, and no routes, it has no network.
+- `routes`: the hosts the machine reaches through MANIFOLD, each a `route(name, to, env = {}, headers = {})`: see MANIFOLD.
 - `env`: a dict of variables.
 - `memory`: `"4G"` unless it says otherwise.
 - `credentials`: the names of the host's variables the machine gets, when they are set.
@@ -68,11 +71,32 @@ Every project's builds share it, and no machine to work in reaches it, so a step
 hypercube adds the rest, the same for every schematic: the root and its layers, `/root`, the project, and the rules for `.hypercube/`, `.env` and `.git`.
 `bin/cube print -l` shows every line and what it is from.
 
-A project's `HYPERCUBE.star` calls `cube` with the same arguments, each of them optional, but `credentials`, which a project can't name.
-Its `run`, `memory`, `env` and `plan` go on top of the schematic's, its `net` adds hosts, and its `build` steps run in the project, read-only, over the harness's layer. With no steps, the project has no layer.
+A project's `HYPERCUBE.star` calls `cube` with the same arguments, each of them optional, but `credentials`, which a project can't name, in a route's header either.
+Its `run`, `memory`, `env` and `plan` go on top of the schematic's, its `net` adds hosts, its `routes` add routes, one of a schematic's name in its place, and its `build` steps run in the project, read-only, over the harness's layer. With no steps, the project has no layer.
 
 A schematic can be h9's plans themselves instead: a directory of `schematics/` with an `AGENTS.plan`, a `build.plan`, and `credentials`, the variables' names. A name is one or the other.
 So can a project's lines: an `AGENTS.plan`, h9's lines on top of the schematic's, and a `build.plan`, the lines of the machine that builds its layer. A project has those or a `HYPERCUBE.star`, never both.
+
+## MANIFOLD
+
+MANIFOLD is a gateway on the host, package `manifold`, which `hypercube run` starts beside a machine that has routes, and ends with it.
+A route is a name and one host: `route("goproxy", "https://proxy.golang.org", env = {"GOPROXY": "{url}"})`.
+The machine reaches it at a URL of the host's loopback, `http://127.0.0.1:PORT/TOKEN/goproxy`, and a request there goes to the route's host over HTTPS, as the path and query that follow the route's name, and to no other host, whatever the request says.
+
+- `to`: an `https://` URL, a host and, if any, the path every request's path follows.
+- `env`: the machine's variables that tell a program where the route is, `{url}` in a value being the route's URL. They go on top of the cubes' `env`.
+- `headers`: what the gateway sets on each request, in place of the machine's own of those names: a string, or `credential("NAME", prefix = "")`, the host's variable, read when the machine starts, after the prefix: `credential("TOKEN", prefix = "Bearer ")`.
+  The credential is the gateway's: no line of a plan holds it, and the machine has no way to read it.
+  Only a schematic names one, as with `credentials`, and a variable is one or the other.
+  A route whose credential the host has none of is not made, and the machine gets none of its variables: claude9 without an API key is claude9 as it was.
+- The port is the system's to pick and the token is random, each for one run. The plan allows `tcp!127.0.0.1!PORT` and no other port of the loopback. The loopback is every program's on the host, a page in a browser among them, so a request without the token is not found.
+  `print` shows `127.0.0.1:0` and `TOKEN` in their place.
+- A route's host needs no `net` line: a machine of routes alone reaches the gateway and nothing else.
+- The later route of a name is in place of the earlier, a project's of a schematic's.
+- The gateway follows no redirect, keeps no log, and is no proxy: it refuses `CONNECT`. An answer that redirects to another host leads where the machine's `net` lets it.
+
+claude9 keeps `ANTHROPIC_API_KEY` there: its route `anthropic` is Claude's API with the key as `x-api-key`, and the machine has `ANTHROPIC_BASE_URL`, the route, and `ANTHROPIC_API_KEY=manifold`, a word for Claude Code to send in the key's place.
+`go.star` has Go's proxy and checksum database as the routes `goproxy` and `gosumdb`.
 
 ## Modules
 
@@ -83,8 +107,12 @@ The layers' lines go in order, and the call's own last, so its `env`, `run`, `me
 Each line is from the file that says it: `print -l` shows `modules/go.star` above Go's.
 `load` reads `modules/` alone, by a name with no path, and a module can load another.
 
-- `go.star`: `go(version, sha256 = None, modules = True, tools = [])`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture; every module of `go.mod`'s graph, which `go mod tidy` reads: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`, or Go's checksum database where it has none; and `tools`, each a `package@version`, installed in `/usr/local/bin` with `go install`, every module checked against the checksum database.
-- `git.star`: `git(name = None, email = None)`, git, committing as the name and email given, or else as the host's git user.
+- `go.star`: `go(version, sha256 = None, modules = True, tools = [], net = GO)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture; every module of `go.mod`'s graph, which `go mod tidy` reads: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`, or Go's checksum database where it has none; and `tools`, each a `package@version`, installed in `/usr/local/bin` with `go install`, every module checked against the checksum database.
+  A build works on a copy of `go.mod` and `go.sum`: Go writes `go.sum` the hashes it lacks, and the project is read-only there.
+  In the machine, a module the layer lacks comes through MANIFOLD, by the routes `goproxy` and `gosumdb`, checked against the database, and lasts that run. The machine reaches `net` too, Go's hosts.
+- `git.star`: `git(name = None, email = None, net = CODE_HOSTING)`, git, committing as the name and email given, or else as the host's git user, and reaching `net`, the hosts code is on, by HTTPS. The machine has no key or token for them.
+- `domains.star`: the hosts of a kind, as lists for a `net`: `CLAUDE`, Claude's API and sign-in; `CODE_HOSTING`, GitHub, GitLab, Bitbucket, SourceForge and Launchpad; `DOCKER`, Docker's registry; `REGISTRIES`, the other registries of containers; and `GO`, Go's.
+  `git()` and `go()` bring their own, and `net = []` to either brings none. No module brings `DOCKER` or `REGISTRIES`: `cube(net = DOCKER + REGISTRIES)`.
 
 ## Layout
 
@@ -93,13 +121,14 @@ Each line is from the file that says it: `print -l` shows `modules/go.star` abov
 - `testdata/claude9/`: claude9's plans as they were by hand, for the test that reads and writes plans.
 - `HYPERCUBE.star`: hypercube as a project.
   What it adds to a harness's machine, and the steps that build its layer, from `modules/`: git, Go and the modules, and what `bin/test` runs.
+- `manifold/`: package manifold, MANIFOLD: `manifold.New(routes...)`, `Listen`, `URL(name)`, `Close`. It is an `http.Handler` before it listens.
 - `plans/`: package plans, which builds h9 plans: `plans.New().Dir(...).NetAllow(...).Run(...).ToPlan()`.
   `Parse` reads a plan's text, `Layer` puts one plan's lines on another's, and each line keeps the file it is from.
 - `cmd/hypercube/`: the program, which runs the root package's `Command`.
 - `cmd/cubetool/`, `internal/tool/`: `cubetool`, which a machine that builds a layer runs for a step: `cubetool fetch -cache DIR URL TO SHA256`. A step that is more than a line of shell goes here, with its tests.
 - `bin/`: the scripts under Commands.
 - `cli.go`: the commands, with cobra.
-- `machine.go`: how a machine's plan is put together, and how h9 is started on it.
+- `machine.go`: how a machine's plan is put together, how MANIFOLD is started for its routes, and how h9 is started on it.
 - `build.go`, `untar.go`: the Linux roots, built in `~/.hypercube/vm/`.
 - `modules/`: the modules a file loads.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
@@ -119,11 +148,14 @@ If you are the agent a schematic runs, this is where you are.
   `.env` is hidden, and so is what `.hypercube/` holds of every other schematic.
   The plan of the machine you are in is set when it starts: say what you need, or, in a machine started with `--edit`, change `HYPERCUBE.star` for the next one, and tell the operator.
 - The userland is Alpine: musl, BusyBox, `bash`, `git`, and what the project's layer adds. You are uid 0, which grants nothing outside the plan.
-  In this repository the layer adds git and Go, the version `go.mod` names. It adds the modules `go.mod` names too, in `$GOMODCACHE`. Go fetches no other toolchain or module: `GOTOOLCHAIN=local`, `GOPROXY=off`. git commits as the operator's git user.
+  In this repository the layer adds git and Go, the version `go.mod` names. It adds the modules `go.mod` names too, in `$GOMODCACHE`. Go fetches no other toolchain: `GOTOOLCHAIN=local`. A module the layer lacks, Go fetches through MANIFOLD and checks, `$GOPROXY` and `$GOSUMDB` being its routes: it is in memory, and lasts one run, so after a change to `go.mod` say so, and the operator builds the layer again. git commits as the operator's git user.
 - `bin/fmt` and `bin/test` run here, with the `goimports` and `staticcheck` of the project's layer, and the modules `go mod tidy` reads. The plan tests skip, since a machine has no h9, and the rest run.
 - `/root`, your home, is the project's, and is kept between machines. Every other write to the root, and `/tmp`, is in memory and ends with the machine: what you install there lasts one run.
 - The network reaches only the hosts the plan's `netallow` lines name. Any other name fails to resolve, and a program can't listen.
+  In this repository they are Claude's, the hosts code is on, GitHub among them, and Go's. git has no key or token for a host: it clones and fetches what is public.
+  One line is a port of `127.0.0.1`: MANIFOLD, a gateway on the host, at the URLs your environment has, each a route to one host. The rest of the loopback is refused.
 - The environment is the plans' `env` lines. Nothing comes from the host but the terminal's `TERM` and a credential.
+  An API key is not among them: where `ANTHROPIC_API_KEY` is the word `manifold`, the gateway has the key, and adds it to what you send Claude's API.
 - What you make gets no more permission than the directory it is made in has: a directory made in one of mode 0700 is 0700, whatever mode you ask for and whatever the umask. `chmod` it after, when the mode matters.
 - There is no inotify: a watch mode fails, so run the thing once.
 
@@ -139,7 +171,9 @@ If you are the agent a schematic runs, this is where you are.
   For the rest hypercube adds a line when it starts a machine (`guarded` in `machine.go`): read-only where the path is, and a `deny read` where it isn't, which also keeps the machine from making it.
 - Check what h9 does with a test in `plan_test.go`, not by hand: h9 has no release and changes often, and a test can be run again on the next h9.
 - What a build takes from a `cache(name)` is checked as it is taken, against a hash, a signature, or a lock file: another project's build can write the cache.
-- No secret goes in a plan file or a schematic. hypercube passes the variables a schematic's `credentials` name, for claude9 `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
+- No secret goes in a plan file or a schematic. hypercube passes the variables a schematic's `credentials` name, for claude9 `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
+  A credential a route's header holds goes in no plan: MANIFOLD adds it on the host, as it does claude9's `ANTHROPIC_API_KEY`. Where a program takes the URL of its host, give it a route: a credential the machine holds is one it can send wherever its network reaches.
+- A host in a machine's `net` is one the machine can send what it reads to. Give a module the hosts of its kind, from `domains.star`, and a project the rest.
   Without one, use `/login` in the machine; the login is kept in the project's `.hypercube/claude9/home`, so it is that project's alone. `claude setup-token` makes a token for `CLAUDE_CODE_OAUTH_TOKEN`, which every project's machine gets.
 - h9 resolves a plan's relative paths from its working directory, and runs in the project. A schematic's plan names the two roots every project shares as `~/.hypercube/vm/alpine` and `~/.hypercube/vm/NAME/layer`, and hypercube puts in where they are. The plan that builds its layer runs in hypercube's directory.
 - In a plan, a word that starts with `#` starts a comment: quote it, as in `tmp '#L:up'`. `plans.Quote` does.
@@ -147,7 +181,7 @@ If you are the agent a schematic runs, this is where you are.
   Mount a home beside the root and `bind` it in, as `newCube` does.
 - Under `netallow` lines, a name lookup that asks for the machine's own address families fails unless the plan allows `udp!127.0.0.1!65535` and `udp!::1!65535`, which `net` does: musl connects a UDP socket there to find them, and h9 refuses it.
   Claude Code's lookups ask so, and it reports the failure as `ESERVFAIL`. BusyBox's and git's don't.
-- A test that needs a server serves through the HTTP client, as `served` in `build_test.go` does, so that it runs in a machine, which can't listen.
+- A test that needs a server serves through the HTTP client, as `served` in `build_test.go` does, so that it runs in a machine, which can't listen. MANIFOLD's own tests call its handler, with a `Transport` in place of the hosts; the tests of a gateway that listens are plan tests.
 - A mode is set with `chmod`, never left to the call that makes the file: in a machine that call gets no more than the directory it makes the file in has (`TestPlanModes`).
 - Read h9's `MANUAL.md` and `spec/sandbox.md` before changing a plan line or a flag, and check the result with `bin/cube print`.
 - Few dependencies: cobra for the commands, Starlark for the schematics, and the standard library for the rest. After a change to `go.mod`, `bin/cube build -f claude9` puts the new modules in this project's layer.

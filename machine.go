@@ -23,15 +23,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"autonaut.tools/hypercube/internal/tool"
+	"autonaut.tools/hypercube/manifold"
 	"autonaut.tools/hypercube/plans"
 )
 
@@ -190,6 +193,12 @@ type machine struct {
 
 	evaluated        *cube // the schematic's cubeFile, once cube has run it
 	projectEvaluated *cube // the project's projectCubeFile, once projectCube has run it
+
+	// gateway is MANIFOLD, from when serve starts it for the machine's
+	// routes to when the machine ends. upstream is how it reaches a
+	// route's host, for a test: its own way, when nil.
+	gateway  *manifold.Gateway
+	upstream http.RoundTripper
 }
 
 // file returns the path of a file of a schematic that is a directory.
@@ -344,8 +353,8 @@ func (m *machine) buildPlan() (plans.Builder, error) {
 
 // plan returns the machine's plan, a layer at a time: the schematic's
 // own; the project's layer of the root, when it has one; the project's
-// lines; and what no file can say, the guards, the terminal's variables
-// and, with secrets, the credentials.
+// lines; and what no file can say, the guards, the gateway of its routes,
+// the terminal's variables and, with secrets, the credentials.
 func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	p, err := m.harnessPlan()
 	if err != nil {
@@ -369,6 +378,9 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 		return p, err
 	}
 	if p, err = m.hidden(p); err != nil {
+		return p, err
+	}
+	if p, err = m.routed(p); err != nil {
 		return p, err
 	}
 	for _, name := range passed {
@@ -401,6 +413,105 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 		}
 	}
 	return p, nil
+}
+
+// routes returns the machine's routes: the schematic's and then the
+// project's, the later of a name in place of the earlier, without those
+// that hold a credential the host has none of. Such a route is not made,
+// and the machine gets none of its variables: it is as it would be with no
+// such route, as a credential that isn't set is no line of its plan.
+func (m *machine) routes() ([]route, error) {
+	c, err := m.cube()
+	if err != nil {
+		return nil, err
+	}
+	own, err := m.projectCube()
+	if err != nil {
+		return nil, err
+	}
+	var routes []route
+	at := map[string]int{}
+	for _, c := range []*cube{c, own} {
+		if c == nil {
+			continue
+		}
+		for _, r := range c.routes {
+			if i, ok := at[r.name]; ok {
+				routes[i] = r
+				continue
+			}
+			at[r.name] = len(routes)
+			routes = append(routes, r)
+		}
+	}
+	return slices.DeleteFunc(routes, func(r route) bool {
+		return slices.ContainsFunc(r.credentials(), func(n string) bool { return m.env(n) == "" })
+	}), nil
+}
+
+// routed returns p with what lets the machine reach its routes: the
+// gateway's port of the host's loopback, and each route's variables, with
+// the route's URL where a value has routeURL. Before serve has started the
+// gateway, as when a plan is printed, the URL is manifold.Placeholder's:
+// the port and the token are each run's own.
+func (m *machine) routed(p plans.Builder) (plans.Builder, error) {
+	routes, err := m.routes()
+	if err != nil || len(routes) == 0 {
+		return p, err
+	}
+	port := 0
+	if m.gateway != nil {
+		port = m.gateway.Port()
+	}
+	p = p.From(added + ", MANIFOLD").NetAllow("tcp!127.0.0.1!" + strconv.Itoa(port))
+	for _, r := range routes {
+		at := manifold.RouteURL(manifold.Placeholder, r.name)
+		if m.gateway != nil {
+			at = m.gateway.URL(r.name)
+		}
+		p = p.From(r.from + ", route " + r.name)
+		for _, kv := range r.env {
+			p = p.Env(kv[0], strings.ReplaceAll(kv[1], routeURL, at))
+		}
+	}
+	return p.From(added), nil
+}
+
+// serve starts MANIFOLD on the machine's routes, when it has any, for the
+// plan to name and the machine to reach, and returns what ends it. A
+// route's credential is read here, from the host's environment, and is
+// the gateway's alone: no line of a plan holds it.
+func (m *machine) serve() (stop func(), err error) {
+	stop = func() {}
+	routes, err := m.routes()
+	if err != nil || len(routes) == 0 {
+		return stop, err
+	}
+	var all []manifold.Route
+	for _, r := range routes {
+		headers := http.Header{}
+		for _, h := range r.headers {
+			v := h.value
+			if h.credential != "" {
+				v += m.env(h.credential)
+			}
+			headers.Set(h.name, v)
+		}
+		all = append(all, manifold.Route{Name: r.name, To: r.to, Headers: headers})
+	}
+	gw, err := manifold.New(all...)
+	if err != nil {
+		return stop, err
+	}
+	gw.Transport = m.upstream
+	if err := gw.Listen(); err != nil {
+		return stop, err
+	}
+	m.gateway = gw
+	return func() {
+		gw.Close()
+		m.gateway = nil
+	}, nil
 }
 
 // projectLines returns what the project adds to the machine's plan: what
@@ -680,7 +791,8 @@ func (m *machine) command(ctx context.Context, prog ...string) (*exec.Cmd, error
 	return m.planned(ctx, m.dir, p, program(prog)...)
 }
 
-// run runs prog in the machine, or the plan's run line, to its end.
+// run runs prog in the machine, or the plan's run line, to its end, with
+// MANIFOLD beside it for as long, when the machine has routes.
 func (m *machine) run(ctx context.Context, prog ...string) error {
 	if err := m.ready(); err != nil {
 		return err
@@ -688,6 +800,11 @@ func (m *machine) run(ctx context.Context, prog ...string) error {
 	if err := m.prepare(); err != nil {
 		return err
 	}
+	stop, err := m.serve()
+	if err != nil {
+		return err
+	}
+	defer stop()
 	cmd, err := m.command(ctx, prog...)
 	if err != nil {
 		return err

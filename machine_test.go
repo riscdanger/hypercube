@@ -3,11 +3,14 @@ package hypercube
 import (
 	"context"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"autonaut.tools/hypercube/manifold"
 )
 
 // top returns a directory with a schematic named name: its AGENTS.plan
@@ -514,6 +517,126 @@ deny read ./build.plan
 	}
 }
 
+// A machine's routes are its schematic's and then its project's, without
+// those that hold a credential the host has none of. Its plan lets it reach
+// the gateway's port and tells it each route's URL, in the route's
+// variables, and holds no credential: that is the gateway's alone. Printed,
+// before there is a gateway, the port and the token are no one's.
+func TestRoutes(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), `cube(
+    run = ["sh"],
+    routes = [
+        route("api", "https://api.example.com", env = {"API_URL": "{url}/v1", "API_KEY": "none"},
+              headers = {"x-api-key": credential("API_KEY")}),
+        route("docs", "https://docs.example.com", env = {"DOCS": "{url}"}),
+    ],
+)`, 0o644)
+	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(project, projectCubeFile),
+		`cube(routes = [route("docs", "https://other.example.com", env = {"DOCS_URL": "{url}"})])`, 0o644)
+	host := map[string]string{}
+	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(name string) string { return host[name] }}
+	text := func() string {
+		t.Helper()
+		p, err := m.plan(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return must(p.ToPlan())
+	}
+	names := func() string {
+		t.Helper()
+		routes, err := m.routes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all []string
+		for _, r := range routes {
+			all = append(all, r.name+" "+r.to.Host)
+		}
+		return strings.Join(all, ", ")
+	}
+
+	// The host has no API_KEY: the route that holds it is not made, and
+	// the project's docs is in place of the schematic's.
+	const docs = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# HYPERCUBE.star, route docs\nenv DOCS_URL=http://127.0.0.1:0/TOKEN/docs\n"
+	if got := names(); got != "docs other.example.com" {
+		t.Errorf("with no credential on the host, the routes are %s", got)
+	}
+	got := text()
+	if !strings.Contains(got, docs) {
+		t.Errorf("no %q in:\n%s", docs, got)
+	}
+	for _, word := range []string{"API_URL", "API_KEY", "DOCS=", "example.com"} {
+		if strings.Contains(got, word) {
+			t.Errorf("with no credential on the host, the plan holds %s:\n%s", word, got)
+		}
+	}
+
+	// With it, the machine has the route's variables, and not the
+	// credential.
+	host["API_KEY"] = "a-secret"
+	if got := names(); got != "api api.example.com, docs other.example.com" {
+		t.Errorf("the routes are %s", got)
+	}
+	got = text()
+	const api = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# schematics/x9.star, route api\nenv API_URL=http://127.0.0.1:0/TOKEN/api/v1\nenv API_KEY=none\n"
+	if !strings.Contains(got, api) || strings.Contains(got, "a-secret") {
+		t.Errorf("no %q, or a credential, in:\n%s", api, got)
+	}
+
+	// With a gateway, the URL is its own, token and all.
+	to, _ := url.Parse("https://api.example.com")
+	if m.gateway, err = manifold.New(manifold.Route{Name: "api", To: to}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := text(), "\nenv API_URL="+m.gateway.URL("api")+"/v1\n"; !strings.Contains(got, want) || strings.Contains(got, "TOKEN") {
+		t.Errorf("with a gateway, no %q in:\n%s", want, got)
+	}
+}
+
+// claude9 keeps an API key on the host: with one there, the machine has
+// the route to Claude's API and a word in the key's place; with none, it
+// has neither, and a token is the machine's as before.
+func TestClaude9Key(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := map[string]string{}
+	m := &machine{h9: "h9", top: ".", data: data, dir: data, name: "claude9", env: func(name string) string { return host[name] }}
+	text := func() string {
+		t.Helper()
+		p, err := m.plan(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return must(p.ToPlan())
+	}
+	if got := text(); strings.Contains(got, "ANTHROPIC_") || strings.Contains(got, "MANIFOLD") || strings.Contains(got, "127.0.0.1!0") {
+		t.Errorf("with no key on the host, the plan is:\n%s", got)
+	}
+	host["CLAUDE_CODE_OAUTH_TOKEN"] = "a-token"
+	if got := text(); !strings.Contains(got, "\nenv CLAUDE_CODE_OAUTH_TOKEN=a-token\n") || strings.Contains(got, "ANTHROPIC_") {
+		t.Errorf("with a token on the host, the plan is:\n%s", got)
+	}
+	host["ANTHROPIC_API_KEY"] = "sk-ant-a-key"
+	got := text()
+	const want = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# schematics/claude9.star, route anthropic\n" +
+		"env ANTHROPIC_BASE_URL=http://127.0.0.1:0/TOKEN/anthropic\nenv ANTHROPIC_API_KEY=manifold\n"
+	if !strings.Contains(got, want) || strings.Contains(got, "sk-ant-a-key") {
+		t.Errorf("with a key on the host, no %q, or the key, in:\n%s", want, got)
+	}
+}
+
 func must(s string, err error) string {
 	if err != nil {
 		return err.Error()
@@ -526,7 +649,7 @@ func must(s string, err error) string {
 // gives are its own, and a project that asks for none gets none.
 func TestGitIdentity(t *testing.T) {
 	dir := top(t, "x9", "run sh\n", "")
-	for _, name := range []string{"git.star", "go.star"} {
+	for _, name := range []string{"git.star", "go.star", "domains.star"} {
 		writeFile(t, filepath.Join(dir, modulesDir, name), repoFile(t, filepath.Join(modulesDir, name)), 0o644)
 	}
 	project := t.TempDir()

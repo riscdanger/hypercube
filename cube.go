@@ -17,6 +17,7 @@ import (
 	"go.starlark.net/syntax"
 
 	"autonaut.tools/hypercube/internal/tool"
+	"autonaut.tools/hypercube/manifold"
 	"autonaut.tools/hypercube/plans"
 )
 
@@ -58,6 +59,7 @@ type cube struct {
 	layered     bool          // whether it builds a layer: a project's may not
 	gitIdentity bool          // whether the machine gets the host's git user
 	readonly    []readonly    // the project's paths the machine can't change
+	routes      []route       // what the machine reaches through MANIFOLD
 }
 
 // A readonly is a path of the project that a cube's readonly names, which
@@ -79,6 +81,147 @@ func readonlyPaths(parts []*spec) []readonly {
 		}
 	}
 	return paths
+}
+
+// A route is what route() returns, for a cube's routes: a host the machine
+// reaches through MANIFOLD, the gateway hypercube runs on the host beside
+// the machine (package manifold), and what the gateway adds on the way.
+// The machine is told the route's URL in the variables of env, and reaches
+// the host by no other name, unless a cube's net has it too.
+type route struct {
+	name    string      // its path in the gateway
+	to      *url.URL    // where its requests go
+	env     [][2]string // the machine's variables: routeURL in a value is the route's URL
+	headers []header    // set on each request, in the order the dict has them
+	from    string      // the file that calls route()
+}
+
+func (r route) String() string        { return "route(" + r.name + ")" }
+func (r route) Type() string          { return "route" }
+func (r route) Freeze()               {}
+func (r route) Truth() starlark.Bool  { return true }
+func (r route) Hash() (uint32, error) { return 0, errors.New("unhashable type: route") }
+
+// credentials returns the names of the host's variables the route's
+// headers hold, which the machine never gets.
+func (r route) credentials() []string {
+	var names []string
+	for _, h := range r.headers {
+		if h.credential != "" {
+			names = append(names, h.credential)
+		}
+	}
+	return names
+}
+
+// routeURL, in a value of a route's env, is the route's URL as the machine
+// reaches it.
+const routeURL = "{url}"
+
+// A header is one a route sets on each request: value, and after it the
+// host's variable called credential, when it names one.
+type header struct{ name, value, credential string }
+
+// A credential is what credential() returns, for a header of a route: a
+// variable of the host's, by its name, and what goes before its value.
+type credential struct{ name, prefix string }
+
+func (c credential) String() string        { return "credential(" + c.name + ")" }
+func (c credential) Type() string          { return "credential" }
+func (c credential) Freeze()               {}
+func (c credential) Truth() starlark.Bool  { return true }
+func (c credential) Hash() (uint32, error) { return 0, errors.New("unhashable type: credential") }
+
+// routeFn is route(name, to, env={}, headers={}): requests to the route's
+// URL go to to, an https URL, with headers set on them.
+func routeFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name, to string
+	var env, headers *starlark.Dict
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "to", &to, "env?", &env, "headers?", &headers); err != nil {
+		return nil, err
+	}
+	if !manifold.ValidName(name) {
+		return nil, fmt.Errorf("route: %q is no route's name: a word, such as \"goproxy\"", name)
+	}
+	u, err := url.Parse(to)
+	if err != nil {
+		return nil, fmt.Errorf("route: %s: %w", name, err)
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("route: %s: to is %q, not an https:// URL", name, to)
+	}
+	if err := manifold.ValidTarget(u); err != nil {
+		return nil, fmt.Errorf("route: %s: to: %w", name, err)
+	}
+	r := route{name: name, to: u, from: thread.CallFrame(1).Pos.Filename()}
+	if env != nil {
+		for _, item := range env.Items() {
+			k, ok := starlark.AsString(item[0])
+			v, ok2 := starlark.AsString(item[1])
+			if !ok || !ok2 || !isEnvName(k) || strings.ContainsAny(v, "\r\n") {
+				return nil, fmt.Errorf("route: %s: env: %s: %s is not a variable's name and a line of text", name, item[0], item[1])
+			}
+			r.env = append(r.env, [2]string{k, v})
+		}
+	}
+	if headers != nil {
+		for _, item := range headers.Items() {
+			k, ok := starlark.AsString(item[0])
+			if !ok {
+				return nil, fmt.Errorf("route: %s: headers: %s is a %s, not a header's name", name, item[0], item[0].Type())
+			}
+			if err := manifold.ValidHeader(k); err != nil {
+				return nil, fmt.Errorf("route: %s: headers: %w", name, err)
+			}
+			h := header{name: k}
+			switch v := item[1].(type) {
+			case starlark.String:
+				h.value = string(v)
+			case credential:
+				h.value, h.credential = v.prefix, v.name
+			default:
+				return nil, fmt.Errorf("route: %s: headers: %s is a %s, not a string or a credential()", name, k, item[1].Type())
+			}
+			if strings.ContainsAny(h.value, "\r\n") {
+				return nil, fmt.Errorf("route: %s: headers: %s holds a newline", name, k)
+			}
+			r.headers = append(r.headers, h)
+		}
+	}
+	return r, nil
+}
+
+// credentialFn is credential(name, prefix=""): the host's variable called
+// name, for a header of a route, with prefix before its value, as in
+// credential("TOKEN", prefix = "Bearer "). The gateway reads it, on the
+// host, and the machine never has it.
+func credentialFn(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var name, prefix string
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "prefix?", &prefix); err != nil {
+		return nil, err
+	}
+	if !isEnvName(name) {
+		return nil, fmt.Errorf("credential: %q is no variable's name", name)
+	}
+	return credential{name, prefix}, nil
+}
+
+// routesOf returns the routes the parts name, in their order, the later of
+// a name in place of the earlier.
+func routesOf(parts []*spec) []route {
+	var routes []route
+	at := map[string]int{}
+	for _, s := range parts {
+		for _, r := range s.routes {
+			if i, ok := at[r.name]; ok {
+				routes[i] = r
+				continue
+			}
+			at[r.name] = len(routes)
+			routes = append(routes, r)
+		}
+	}
+	return routes
 }
 
 // A step is one of a cube's build: a shell command, on one line, and the
@@ -162,15 +305,18 @@ func evalProjectCube(src []byte, modules fs.FS) (*cube, error) {
 }
 
 // predeclared returns what every file and module has: arch, the steps,
-// and layer(). A file has cube() too, and a module doesn't.
+// route() and credential(), and layer(). A file has cube() too, and a
+// module doesn't.
 func predeclared() starlark.StringDict {
 	return starlark.StringDict{
-		"arch":  starlark.String(alpineRoots[runtime.GOARCH].arch),
-		"layer": starlark.NewBuiltin("layer", layerFn),
-		"fetch": starlark.NewBuiltin("fetch", fetchStep),
-		"apk":   starlark.NewBuiltin("apk", apkStep),
-		"sh":    starlark.NewBuiltin("sh", shStep),
-		"cache": starlark.NewBuiltin("cache", cacheFn),
+		"arch":       starlark.String(alpineRoots[runtime.GOARCH].arch),
+		"layer":      starlark.NewBuiltin("layer", layerFn),
+		"fetch":      starlark.NewBuiltin("fetch", fetchStep),
+		"apk":        starlark.NewBuiltin("apk", apkStep),
+		"sh":         starlark.NewBuiltin("sh", shStep),
+		"cache":      starlark.NewBuiltin("cache", cacheFn),
+		"route":      starlark.NewBuiltin("route", routeFn),
+		"credential": starlark.NewBuiltin("credential", credentialFn),
 	}
 }
 
@@ -304,15 +450,16 @@ type spec struct {
 	buildHosts  []string    // build_net, as patterns
 	gitIdentity bool        // git_identity: the host's git user, passed
 	readonly    []string    // readonly: paths of the project, cleaned
+	routes      []route     // routes: what the machine reaches through MANIFOLD
 }
 
 // parseSpec reads a call of cube() or layer() in file: run, net, env,
-// memory, credentials, plan, build, build_net, git_identity, readonly and
-// layers.
+// memory, credentials, plan, build, build_net, git_identity, readonly,
+// routes and layers.
 // It returns the call's parts: each of its layers', in order, and then its
 // own.
 func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, allows allowed) ([]*spec, error) {
-	var run, net, credentials, build, buildNet, ro, layers *starlark.List
+	var run, net, credentials, build, buildNet, ro, routes, layers *starlark.List
 	var env *starlark.Dict
 	var memory, extra string
 	var gitIdentity bool
@@ -321,7 +468,7 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 	}
 	if err := starlark.UnpackArgs(fn, args, kwargs, "run?", &run, "net?", &net, "env?", &env, "memory?", &memory,
 		"credentials?", &credentials, "plan?", &extra, "build?", &build, "build_net?", &buildNet,
-		"git_identity?", &gitIdentity, "readonly?", &ro, "layers?", &layers); err != nil {
+		"git_identity?", &gitIdentity, "readonly?", &ro, "routes?", &routes, "layers?", &layers); err != nil {
 		return nil, err
 	}
 	s := &spec{from: file, memory: memory, extra: extra, gitIdentity: gitIdentity}
@@ -379,6 +526,18 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 			s.steps = append(s.steps, st)
 		}
 	}
+	if routes != nil {
+		for i := range routes.Len() {
+			r, ok := routes.Index(i).(route)
+			if !ok {
+				return nil, fmt.Errorf("%s: routes: %s is a %s, not a route()", fn, routes.Index(i), routes.Index(i).Type())
+			}
+			if names := r.credentials(); len(names) > 0 && !allows.credentials {
+				return nil, fmt.Errorf("%s: routes: %s: only a schematic names the host's variables, and credential(%q) is one", fn, r.name, names[0])
+			}
+			s.routes = append(s.routes, r)
+		}
+	}
 	var parts []*spec
 	if layers != nil {
 		for i := range layers.Len() {
@@ -415,11 +574,18 @@ func readonlyPath(p string) (string, error) {
 	return clean, nil
 }
 
+// reaches reports whether a part names a host or a route: whether the
+// machine has a network.
+func reaches(parts []*spec) bool {
+	return slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 || len(s.routes) > 0 })
+}
+
 // network returns p with the machine's network: none, when no part names
-// a host, and else the hosts alone, each from the first part to name it,
-// with what musl needs to look their names up.
+// a host or a route, and else the hosts alone, each from the first part to
+// name it, with what musl needs to look their names up. A route's line is
+// the gateway's port, which machine.routed adds when there is a gateway.
 func network(p plans.Builder, parts []*spec) plans.Builder {
-	if !slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 }) {
+	if !reaches(parts) {
 		// Outbound with no netallow line is every host.
 		return p.Net("none")
 	}
@@ -499,10 +665,19 @@ func buildRun(b plans.Builder, file string, parts []*spec, allowed ...string) pl
 // newCube is the plans of the schematic called name, from its parts: its
 // lines from file and its layers' modules, and the rest from hypercube.
 func newCube(name, file string, parts []*spec) (*cube, error) {
-	c := &cube{layered: true, readonly: readonlyPaths(parts)}
+	c := &cube{layered: true, readonly: readonlyPaths(parts), routes: routesOf(parts)}
 	for _, s := range parts {
 		c.credentials = append(c.credentials, s.credentials...)
 		c.gitIdentity = c.gitIdentity || s.gitIdentity
+	}
+	// A variable is the machine's or the gateway's, and not both: passed,
+	// it would be in the machine a route keeps it from.
+	for _, r := range c.routes {
+		for _, n := range r.credentials() {
+			if slices.Contains(c.credentials, n) {
+				return nil, fmt.Errorf("%s: %s is a credential the machine gets, and one the route %s keeps from it: it is one or the other", file, n, r.name)
+			}
+		}
 	}
 
 	// The machine. Its root is Alpine and the harness's layer, read-only,
@@ -556,13 +731,13 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 // layer: only the lines of what they give. A project with no build steps
 // has no layer.
 func newProjectCube(file string, parts []*spec) (*cube, error) {
-	c := &cube{readonly: readonlyPaths(parts)}
+	c := &cube{readonly: readonlyPaths(parts), routes: routesOf(parts)}
 	p := plans.New().From(file)
 	for _, s := range parts {
 		c.layered = c.layered || len(s.steps) > 0
 		c.gitIdentity = c.gitIdentity || s.gitIdentity
 	}
-	if slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 }) {
+	if reaches(parts) {
 		p = network(p, parts)
 	}
 	p, err := machineLines(p, parts)

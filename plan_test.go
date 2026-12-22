@@ -15,7 +15,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
+	"maps"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path"
@@ -23,6 +27,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,6 +197,12 @@ func output(t *testing.T, cmd *exec.Cmd) string {
 // returns what it printed.
 func guest(t *testing.T, m *machine, prog ...string) string {
 	t.Helper()
+	// As run does: the gateway of the machine's routes, for as long.
+	stop, err := m.serve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
 	cmd, err := m.command(deadline(t), prog...)
 	if err != nil {
 		t.Fatal(err)
@@ -523,6 +534,14 @@ func TestPrint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A route's credentials too, which the gateway keeps.
+		if c, err := m.cube(); err != nil {
+			t.Fatal(err)
+		} else if c != nil {
+			for _, r := range c.routes {
+				names = append(names, r.credentials()...)
+			}
+		}
 		m.env = func(name string) string {
 			if slices.Contains(names, name) {
 				return "a-secret"
@@ -538,7 +557,12 @@ func TestPrint(t *testing.T) {
 				"# " + added + "\ndir ",
 				"\n# " + harness + "\nnetallow ",
 				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
-				"\n# " + modulesDir + "/go.star\nenv GOTOOLCHAIN=local\n",
+				"\n# " + modulesDir + "/go.star\nnetallow tcp!golang.org!443\n",
+				"\nenv GOTOOLCHAIN=local\n",
+				// Printed, the gateway is not yet: its port and token are a run's.
+				"\n# " + added + ", MANIFOLD\nnetallow tcp!127.0.0.1!0\n",
+				"\n# " + modulesDir + "/go.star, route goproxy\nenv GOPROXY=http://127.0.0.1:0/TOKEN/goproxy\n",
+				"\n# " + modulesDir + "/go.star, route gosumdb\nenv 'GOSUMDB=sum.golang.org http://127.0.0.1:0/TOKEN/gosumdb'\n",
 				"\n# " + added + ", git config\nenv 'GIT_AUTHOR_NAME=A Tester'\nenv 'GIT_COMMITTER_NAME=A Tester'\nenv GIT_AUTHOR_EMAIL=tester@example.com\n",
 				"\ndeny read ./" + dataDir + "/" + neighbor + "\n",
 			},
@@ -916,9 +940,9 @@ func TestClaude9(t *testing.T) {
 
 // The built claude9, when there is one: Claude Code itself, in its machine
 // on the layer the build made, gets an answer from Claude's API. Its key
-// here is none, so the answer is a refusal, and that is enough: a name
-// looked up as Claude Code looks one up, a connection made, and the
-// credential passed.
+// here is none, so the answer is a refusal, and that is enough: Claude Code
+// sent its request to MANIFOLD, which sent it on with the host's key, and
+// the machine never had the key.
 func TestClaude9Built(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat(userShared("claude9", stampFile)); err != nil {
@@ -944,10 +968,82 @@ func TestClaude9Built(t *testing.T) {
 		}
 		return ""
 	}
+	var mu sync.Mutex
+	sent := map[string]bool{}
+	m.upstream = roundTrip(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		sent[r.Method+" "+r.URL.Scheme+"://"+r.URL.Host+r.URL.Path+" "+r.Header.Get("X-Api-Key")] = true
+		mu.Unlock()
+		return http.DefaultTransport.RoundTrip(r)
+	})
 	// Claude Code tries again for minutes when it can't connect.
-	out := guest(t, m, "sh", "-c", "timeout 60 claude -p hi 2>&1; true")
+	out := guest(t, m, "sh", "-c", "timeout 60 claude -p hi 2>&1; echo; echo key in the machine: $(env | grep -c sk-ant-not-a-key); echo its own: $ANTHROPIC_API_KEY")
 	if !strings.Contains(out, "Invalid API key") {
 		t.Errorf("Claude Code got no answer from %s about its key:\n%s", claudeAPI, out)
+	}
+	if !strings.Contains(out, "key in the machine: 0\n") || !strings.Contains(out, "its own: manifold\n") {
+		t.Errorf("the machine has the host's key, or no word in its place:\n%s", out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := "POST https://" + claudeAPI + "/v1/messages sk-ant-not-a-key"; !sent[want] {
+		t.Errorf("MANIFOLD sent no %q, of:\n%s", want, strings.Join(slices.Sorted(maps.Keys(sent)), "\n"))
+	}
+}
+
+// A machine reaches a route's host through MANIFOLD and by no other way:
+// at the route's URL, with the credential the gateway adds, which the
+// machine doesn't hold. Not with another token, not a route whose
+// credential the host lacks, and not the host's own port of the loopback.
+func TestPlanRoutes(t *testing.T) {
+	t.Parallel()
+	// First, since it skips where there is no h9: in a machine, which
+	// can't listen, as the host below does.
+	m := scratch(t, "routed9")
+	var mu sync.Mutex
+	var got []string
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("X-Key"))
+		mu.Unlock()
+		io.WriteString(w, "from the host\n")
+	}))
+	t.Cleanup(host.Close)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(host.URL, "https://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, filepath.Join(m.top, cubeFile(m.name)), fmt.Sprintf(`cube(
+    run = ["sh"],
+    routes = [
+        route("up", %q, env = {"UP_URL": "{url}"}, headers = {"x-key": credential("UP_KEY", prefix = "Bearer ")}),
+        route("absent", %q, env = {"ABSENT_URL": "{url}"}, headers = {"x-key": credential("NO_KEY")}),
+    ],
+)`, host.URL+"/base", host.URL), 0o644)
+	m.env = func(name string) string {
+		if name == "UP_KEY" {
+			return "the-secret"
+		}
+		return ""
+	}
+	m.upstream = host.Client().Transport
+	decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
+		{true, `test "$(wget -T 10 -qO- "$UP_URL/hello?x=1")" = "from the host"`},
+		{true, `test -z "$ABSENT_URL"`},
+		{false, `env | grep the-secret`},
+		// The gateway's port with another token, and a route that isn't.
+		{false, `wget -T 10 -qO- "${UP_URL%/*/*}/TOKEN/up/hello"`},
+		{false, `wget -T 10 -qO- "${UP_URL%/*}/absent/hello"`},
+		// The host's own port, and the rest of the loopback.
+		{false, "nc -z -w 2 127.0.0.1 " + port},
+		{false, "nc -z -w 2 127.0.0.1 22"},
+		{false, "wget -T 10 -O /dev/null https://example.com/"},
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"GET /base/hello?x=1 Bearer the-secret"}; !slices.Equal(got, want) {
+		t.Errorf("the host got %q, not %q", got, want)
 	}
 }
 
@@ -981,14 +1077,26 @@ func TestBuilt(t *testing.T) {
 		if got, want := guest(t, m, "go", "version"), "go version go"+named[1]; !strings.HasPrefix(got, want) {
 			t.Errorf("in the machine, go version prints %q, not %s", got, want)
 		}
-		if got := guest(t, m, "go", "env", "GOTOOLCHAIN", "GOPROXY"); got != "local\noff\n" {
-			t.Errorf("in the machine, Go's toolchain and proxy are %q, not the project's plan's", got)
+		// Go's proxy and checksum database are MANIFOLD's routes to them.
+		routes := regexp.MustCompile(`^local\nhttp://127\.0\.0\.1:\d+/[0-9a-f]{32}/goproxy\nsum\.golang\.org http://127\.0\.0\.1:\d+/[0-9a-f]{32}/gosumdb\n$`)
+		if got := guest(t, m, "go", "env", "GOTOOLCHAIN", "GOPROXY", "GOSUMDB"); !routes.MatchString(got) {
+			t.Errorf("in the machine, Go's toolchain, proxy and checksum database are %q, not the project's plan's", got)
 		}
 		// With no proxy to ask, this fails on a module the layer lacks.
 		for _, file := range []string{"go.mod", "go.sum"} {
 			writeFile(t, filepath.Join(m.dir, file), repoFile(t, file), 0o644)
 		}
-		guest(t, m, "go", "mod", "download")
+		guest(t, m, "env", "GOPROXY=off", "go", "mod", "download")
+
+		// A module the layer lacks comes through the gateway, from Go's
+		// proxy, and is the one Go's checksum database has.
+		if _, err := net.LookupHost("proxy.golang.org"); err != nil {
+			t.Skipf("the host doesn't resolve proxy.golang.org: %v", err)
+		}
+		const sum = `"Sum": "h1:gK/Kv2otX8gz+wn7Rmb3vT96ZwuoxnQlY+HlJVj7Qug="`
+		if got := guest(t, m, "sh", "-c", "go mod download -json golang.org/x/text@v0.20.0 2>&1; ls /usr/local/gomod/cache/download/sumdb"); !strings.Contains(got, sum) || !strings.Contains(got, "sum.golang.org") {
+			t.Errorf("Go fetched no module through MANIFOLD, or didn't check it, with no %s in:\n%s", sum, got)
+		}
 	})
 }
 

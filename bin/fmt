@@ -5,4 +5,4 @@
 
 set -x
 go mod tidy
-goimports -w -l ./*.go cmd internal plans
+goimports -w -l ./*.go cmd internal manifold plans

@@ -6,23 +6,37 @@
 #
 # AGENTS.md, under Cubes, says what each word here does.
 
+load("domains.star", "CLAUDE")
+
 cube(
     run = ["claude"],
     memory = "4G",
 
-    # Claude's API and sign-in. The machine reaches no other host.
-    net = [
-        "api.anthropic.com",
-        "claude.ai",
-        "platform.claude.com",
-    ],
+    # Claude's API and sign-in. The machine reaches no other host, but
+    # what a project's cube adds.
+    net = CLAUDE,
     env = {"DISABLE_AUTOUPDATER": "1"},
 
-    # Without one, use /login in the machine; the login is kept in the
+    # An API key stays on the host. With ANTHROPIC_API_KEY set there,
+    # Claude Code's requests go to MANIFOLD, the gateway beside the
+    # machine, which sends them to Claude's API with the key in place of
+    # the word the machine has for one. With none set, there is no route
+    # and no such variable: the machine is as it is without this.
+    routes = [
+        route(
+            "anthropic",
+            "https://api.anthropic.com",
+            headers = {"x-api-key": credential("ANTHROPIC_API_KEY")},
+            env = {"ANTHROPIC_BASE_URL": "{url}", "ANTHROPIC_API_KEY": "manifold"},
+        ),
+    ],
+
+    # Without a key, use /login in the machine; the login is kept in the
     # project's .hypercube/claude9/home, for that project alone. `claude
     # setup-token` makes a token for CLAUDE_CODE_OAUTH_TOKEN, which every
-    # project's machine gets.
-    credentials = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+    # project's machine gets: Claude Code reads it itself, so it is the
+    # machine's to hold.
+    credentials = ["CLAUDE_CODE_OAUTH_TOKEN"],
 
     # Claude Code comes from its apk repository, as its setup guide has it:
     # https://code.claude.com/docs/en/setup#install-with-linux-package-managers
