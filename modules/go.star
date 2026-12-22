@@ -158,5 +158,6 @@ def go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS):
             route("gosumdb", "https://" + SUMDB, env = {"GOSUMDB": SUMDB + " {url}"}),
         ],
         build = steps,
-        build_net = ["proxy.golang.org", "sum.golang.org"] if modules or tools else [],
+        # Go's proxy redirects module downloads to its storage host.
+        build_net = ["proxy.golang.org", "sum.golang.org", "storage.googleapis.com"] if modules or tools else [],
     )

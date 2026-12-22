@@ -442,6 +442,9 @@ cube(layers = [git(), go("1.27.5")])
 			t.Errorf("the machine's lines have no %q:\n%s", want, machine)
 		}
 	}
+	if strings.Contains(machine, "storage.googleapis.com") {
+		t.Errorf("the machine reaches Go's storage host:\n%s", machine)
+	}
 	// What the layer lacks, Go fetches through MANIFOLD, and checks: the
 	// proxy and the checksum database are routes, and no line of a file.
 	if strings.Contains(machine, "GOPROXY") || strings.Contains(machine, "GOSUMDB") {
@@ -471,6 +474,7 @@ cube(layers = [git(), go("1.27.5")])
 		"GOSUMDB=sum.golang.org GOPROXY=file:///srv/gomod/cache/download GOMODCACHE=/usr/local/gomod go mod download -modfile=/tmp/project.mod all' 'rm -f /tmp/project.mod /tmp/project.sum'",
 		"netallow tcp!proxy.golang.org!443",
 		"netallow tcp!sum.golang.org!443",
+		"netallow tcp!storage.googleapis.com!443",
 	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("the build's lines have no %q:\n%s", want, build)
@@ -696,6 +700,7 @@ cube(layers = [go("1.27.5", modules = False, tools = ["example.com/cmd/a@v1.0.0"
 		"'mkdir -p /srv/gomod/cache/download && cp -R /tmp/gotools/cache/download/. /srv/gomod/cache/download/ && rm -rf /tmp/gotools /tmp/gotools-build'\n",
 		"netallow tcp!proxy.golang.org!443",
 		"netallow tcp!sum.golang.org!443",
+		"netallow tcp!storage.googleapis.com!443",
 	} {
 		if !strings.Contains(build, want) {
 			t.Errorf("the build's lines have no %q:\n%s", want, build)
