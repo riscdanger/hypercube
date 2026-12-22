@@ -23,13 +23,13 @@ import (
 // The Linux root every schematic's plans start from: Alpine's minirootfs,
 // pinned by version and, for each architecture h9 runs natively, by the
 // hash Alpine publishes beside the tarball.
-const alpineVersion = "3.22.8"
+const alpineVersion = "3.23.8"
 
 var (
 	alpineMirror = "https://dl-cdn.alpinelinux.org/alpine"
 	alpineRoots  = map[string]struct{ arch, sha256 string }{
-		"arm64": {"aarch64", "36091efacd083c1cf5a8c837272530bff4fc72db1fbfdef559f52de0d890bca4"},
-		"amd64": {"x86_64", "2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5"},
+		"arm64": {"aarch64", "3f1bd6811370264cc363bb991ff15ac67621b239ea6e25ff2eb22af3d0641473"},
+		"amd64": {"x86_64", "56e2810205c17a5dff78cdd7b2c2af4ccdef16f18d765d5bb0f527438b136676"},
 	}
 )
 
