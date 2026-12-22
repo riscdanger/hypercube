@@ -23,26 +23,26 @@ import (
 )
 
 // A schematic in Starlark is a file of schematics/, its name and cubeExt:
-// one call of cube(), which says what the harness needs, and hypercube
+// one call of hyper9(), which says what the harness needs, and hypercube
 // makes both of its plans from it. It is in place of a directory of plans.
 //
 // The file computes and no more: Starlark gives it no files, network,
 // clock, or environment, and it ends within maxSteps.
 //
 // A project's own lines can be a Starlark file too, projectCubeFile, in
-// place of its AGENTS.plan and build.plan: one call of cube(), with the
+// place of its AGENTS.plan and build.plan: one call of hyper9(), with the
 // same arguments, every one of them optional, but no credentials: a project
 // gets none of the host's variables, and none of its secrets. What it says
 // goes on the schematic's machine, and its build steps build the project's
 // layer over the harness's, in the project.
 //
 // Either file can load() modules, files of hypercube's modulesDir, whose
-// functions return layer()s for cube()'s layers: what a cube can say, but
+// functions return layer()s for hyper9()'s layers: what a cube can say, but
 // credentials, to go under what the file itself says. Each line is from
 // the file that says it, a module's too.
 const (
 	cubeExt         = ".star"
-	projectCubeFile = "HYPERCUBE.star"
+	projectCubeFile = "HYPER9.star"
 	maxSteps        = 1_000_000
 )
 
@@ -398,7 +398,7 @@ func evalProjectCube(src []byte, modules fs.FS) (*cube, error) {
 }
 
 // predeclared returns what every file and module has: arch, the steps,
-// route(), credential() and secret(), and layer(). A file has cube() too,
+// route(), credential() and secret(), and layer(). A file has hyper9() too,
 // and a module doesn't.
 func predeclared() starlark.StringDict {
 	return starlark.StringDict{
@@ -416,14 +416,14 @@ func predeclared() starlark.StringDict {
 
 var starlarkOptions = &syntax.FileOptions{TopLevelControl: true}
 
-// evalStarlark runs file, whose one call of cube(), with what it allows,
+// evalStarlark runs file, whose one call of hyper9(), with what it allows,
 // plan turns into plans: from the parts of the call, its layers' and then
 // its own.
 func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan func([]*spec) (*cube, error)) (*cube, error) {
 	var made *cube
 	define := func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		if made != nil {
-			return nil, errors.New("cube: called twice, and a file of cubes is one machine")
+			return nil, errors.New("hyper9: called twice, and a file of cubes is one machine")
 		}
 		parts, err := parseSpec(b.Name(), file, args, kwargs, allows)
 		if err != nil {
@@ -441,7 +441,7 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 	caches := map[string]bool{}
 	thread.SetLocal(cachesLocal, caches)
 	globals := predeclared()
-	globals["cube"] = starlark.NewBuiltin("cube", define)
+	globals["hyper9"] = starlark.NewBuiltin("hyper9", define)
 	_, err := starlark.ExecFileOptions(starlarkOptions, thread, file, src, globals)
 	if evalErr := (*starlark.EvalError)(nil); errors.As(err, &evalErr) {
 		return nil, errors.New(evalErr.Backtrace())
@@ -450,7 +450,7 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 		return nil, err
 	}
 	if made == nil {
-		return nil, fmt.Errorf("%s: no call of cube()", file)
+		return nil, fmt.Errorf("%s: no call of hyper9()", file)
 	}
 	made.caches = slices.Sorted(maps.Keys(caches))
 	return made, nil
@@ -461,7 +461,7 @@ var moduleName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*\.star$`)
 
 // loader returns the load() of a file: a module of modules, by its name,
 // run once however many times it is loaded. A module has what a file has
-// but cube(), and can load other modules.
+// but hyper9(), and can load other modules.
 func loader(modules fs.FS) func(*starlark.Thread, string) (starlark.StringDict, error) {
 	type result struct {
 		globals starlark.StringDict
@@ -510,7 +510,7 @@ func (l layer) Freeze()               {}
 func (l layer) Truth() starlark.Bool  { return true }
 func (l layer) Hash() (uint32, error) { return 0, errors.New("unhashable type: layer") }
 
-// layerFn is layer(): what cube() takes, every argument optional and no
+// layerFn is layer(): what hyper9() takes, every argument optional and no
 // credentials, as part of a cube. Its lines are from the file that calls
 // it, as a rule a module, in a function that returns it.
 func layerFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
@@ -524,7 +524,7 @@ func layerFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, 
 
 // What a call can say, beyond what every call can.
 type allowed struct {
-	run         bool // has to give run, as a schematic's cube() does, or a layer of it
+	run         bool // has to give run, as a schematic's hyper9() does, or a layer of it
 	credentials bool // can name credentials, as only a schematic can
 }
 
@@ -534,7 +534,7 @@ var (
 	layerArgs   = allowed{}
 )
 
-// A spec is part of a cube: a call of cube() or of layer(), its arguments
+// A spec is part of a cube: a call of hyper9() or of layer(), its arguments
 // checked, and the file it is from.
 type spec struct {
 	from        string      // the file of the call
@@ -551,7 +551,7 @@ type spec struct {
 	routes      []route     // routes: what the machine reaches through MANIFOLD
 }
 
-// parseSpec reads a call of cube() or layer() in file: run, net, env,
+// parseSpec reads a call of hyper9() or layer() in file: run, net, env,
 // memory, credentials, plan, build, build_net, git_identity, readonly,
 // routes and layers.
 // It returns the call's parts: each of its layers', in order, and then its

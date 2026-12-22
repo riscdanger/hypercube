@@ -3,9 +3,9 @@
 # reaches.
 #
 #   load("go.star", "go")
-#   cube(layers = [go("1.27.5")])
-#   cube(layers = [go("1.27.5", tools = ["golang.org/x/tools/cmd/goimports@latest"])])
-#   cube(layers = [go("1.27.5", net = [])])
+#   hyper9(layers = [go("1.27.5")])
+#   hyper9(layers = [go("1.27.5", tools = ["golang.org/x/tools/cmd/goimports@latest"])])
+#   hyper9(layers = [go("1.27.5", net = [])])
 #
 # Go comes from its own archive, checked against the hash Go publishes:
 # https://go.dev/dl/. RELEASES pins the versions this module knows; for

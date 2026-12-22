@@ -1,7 +1,7 @@
 # docker.star: the hosts containers' images come from, for a cube's net.
 #
 #   load("docker.star", "DOCKER_HOSTS", "REGISTRY_HOSTS")
-#   cube(net = DOCKER_HOSTS + REGISTRY_HOSTS)
+#   hyper9(net = DOCKER_HOSTS + REGISTRY_HOSTS)
 #
 # These are the hosts alone: no module installs a program that pulls an
 # image yet, so no layer brings them, and a cube that wants them says so.

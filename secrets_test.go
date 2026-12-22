@@ -81,7 +81,7 @@ func secretive(t *testing.T, routes string) (m *machine, host map[string]string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, cubeFile("x9")), "cube(\n    run = [\"sh\"],\n    credentials = [\"API_TOKEN\", \"OTHER\"],\n    routes = ["+routes+"],\n)", 0o644)
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), "hyper9(\n    run = [\"sh\"],\n    credentials = [\"API_TOKEN\", \"OTHER\"],\n    routes = ["+routes+"],\n)", 0o644)
 	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
 	host = map[string]string{"USER": "tester"}
 	return &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: dir, name: "x9",
@@ -109,7 +109,7 @@ func TestBuildRouteSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(project, projectCubeFile), `cube(build = [sh("true")])`, 0o644)
+	writeFile(t, filepath.Join(project, projectCubeFile), `hyper9(build = [sh("true")])`, 0o644)
 	m.dir = project
 	stop, err := m.serveBuild()
 	if err != nil {
@@ -403,8 +403,11 @@ func TestClaude9Login(t *testing.T) {
 		t.Errorf("with no login kept, the plan is:\n%s", got)
 	}
 
+	if err := m.login(""); err == nil || !strings.Contains(err.Error(), "claude, forge") {
+		t.Errorf("with two secrets, login without one: %v", err)
+	}
 	m.stdin = strings.NewReader("sk-ant-oat01-the-kept-one\n")
-	if err := m.login(""); err != nil {
+	if err := m.login("claude"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(store, "manifold/claude/tester")); string(got) != "sk-ant-oat01-the-kept-one\nurl: https://api.anthropic.com\n" {

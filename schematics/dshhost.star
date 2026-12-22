@@ -11,29 +11,12 @@
 # The machine has no network of its own beyond its forge route, which adds
 # quorum.dev for Go's module metadata. A project's cube adds further hosts.
 
-cube(
+load("forgejo.star", "forgejo")
+
+hyper9(
     run = ["node", "/root/dsh-daemon.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"],
 
-    # A Forgejo token stays on the host. Git in this machine reaches the
-    # forge through MANIFOLD, and a layer build does too, so a private Go
-    # module can be fetched through git during a build or a run.
-    routes = [
-        route(
-            "forge",
-            "https://git.assembly.forum",
-            build = True,
-            net = ["quorum.dev"],
-            swap = {"authorization": secret(
-                "forge",
-                prefix = "Bearer ",
-                login = "Make a Forgejo token with read access to the private repositories.",
-            )},
-            env = {
-                "GOPRIVATE": "quorum.dev",
-                "GIT_CONFIG_PARAMETERS": "'url.{url}/.insteadOf'='https://git.assembly.forum/' 'http.{url}/.extraHeader'='Authorization: Bearer {token}'",
-            },
-        ),
-    ],
+    routes = [forgejo("https://git.assembly.forum", private = ["quorum.dev"])],  # TEMP: private projects
 
     build = [
         # Node 24 for the daemon; bash and git for the tools the agent runs;

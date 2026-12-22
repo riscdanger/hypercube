@@ -31,7 +31,7 @@ func TestCube(t *testing.T) {
 	const sum = "395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6"
 	machine, build, credentials := cubed(t, `
 hosts = ["%s.example.com" % n for n in ["a", "b"]]
-cube(
+hyper9(
     run = ["x", "it's"],
     memory = "8G",
     net = hosts + ["tcp!git.example.com!22"],
@@ -114,7 +114,7 @@ run /bin/sh -euc `; !strings.HasPrefix(build, want) {
 	}
 
 	// A cube that names no host has no network, not all of it.
-	machine, _, _ = cubed(t, `cube(run = ["sh"])`)
+	machine, _, _ = cubed(t, `hyper9(run = ["sh"])`)
 	if !strings.Contains(machine, "\nnet disable\n") || strings.Contains(machine, "netallow") {
 		t.Errorf("with no net, the machine's plan is:\n%s", machine)
 	}
@@ -122,19 +122,20 @@ run /bin/sh -euc `; !strings.HasPrefix(build, want) {
 
 func TestCubeErrors(t *testing.T) {
 	for src, want := range map[string]string{
-		``:                                      "no call of cube()",
-		`cube()`:                                "run",
-		`cube(run = [])`:                        "run needs a program",
-		`cube(["sh"])`:                          "by name",
-		`cube(run = ["sh"], nte = [])`:          "nte",
-		"cube(run = ['sh'])\ncube(run = ['x'])": "called twice",
-		`cube(run = ["sh"], net = ["https://example.com"])`:           "neither a host's name",
-		`cube(run = ["sh"], env = {"A": 1})`:                          "not a string",
-		`cube(run = ["sh"], env = {"A": "1\n2"})`:                     "newline",
-		`cube(run = ["sh"], credentials = ["A=b"])`:                   "no variable's name",
-		`cube(run = ["sh"], build = ["apk add git"])`:                 "not a step",
-		`cube(run = ["sh"], build = [sh("a\nb")])`:                    "a step is one line",
-		`cube(run = ["sh"], plan = "run 'x")`:                         "quote",
+		``:                               "no call of hyper9()",
+		`cube(run = ["sh"])`:             "undefined: cube",
+		`hyper9()`:                       "run",
+		`hyper9(run = [])`:               "run needs a program",
+		`hyper9(["sh"])`:                 "by name",
+		`hyper9(run = ["sh"], nte = [])`: "nte",
+		"hyper9(run = ['sh'])\nhyper9(run = ['x'])":                   "called twice",
+		`hyper9(run = ["sh"], net = ["https://example.com"])`:         "neither a host's name",
+		`hyper9(run = ["sh"], env = {"A": 1})`:                        "not a string",
+		`hyper9(run = ["sh"], env = {"A": "1\n2"})`:                   "newline",
+		`hyper9(run = ["sh"], credentials = ["A=b"])`:                 "no variable's name",
+		`hyper9(run = ["sh"], build = ["apk add git"])`:               "not a step",
+		`hyper9(run = ["sh"], build = [sh("a\nb")])`:                  "a step is one line",
+		`hyper9(run = ["sh"], plan = "run 'x")`:                       "quote",
 		`fetch("http://example.com/x", to = "/x", sha256 = "")`:       "https://",
 		`fetch("https://example.com/x", to = "/x")`:                   "sha256",
 		`fetch("https://example.com/x", to = "/x", sha256 = "abc")`:   "64 hex",
@@ -156,7 +157,7 @@ func TestCubeErrors(t *testing.T) {
 // A schematic is a Starlark file or a directory of plans, and never both.
 func TestCubeOrPlans(t *testing.T) {
 	dir := top(t, "x9", "run sh\n", "")
-	writeFile(t, filepath.Join(dir, cubeFile("x9")), `cube(run = ["sh"])`, 0o644)
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), `hyper9(run = ["sh"])`, 0o644)
 	m := &machine{top: dir, dir: dir, name: "x9", env: func(string) string { return "" }}
 	if _, err := m.plan(false); err == nil || !strings.Contains(err.Error(), planFile) {
 		t.Errorf("a schematic with both: %v", err)
@@ -171,7 +172,7 @@ func TestCubeBuild(t *testing.T) {
 		m.name, m.evaluated = "steps9", nil
 		writeFile(t, filepath.Join(m.top, schematicsDir, "beside.sh"), "echo \"it's $1\" >> /etc/steps\n", 0o644)
 		build := func(steps string) (string, error) {
-			writeFile(t, filepath.Join(m.top, cubeFile(m.name)), "cube(run = ['sh'], build = ["+steps+"])", 0o644)
+			writeFile(t, filepath.Join(m.top, cubeFile(m.name)), "hyper9(run = ['sh'], build = ["+steps+"])", 0o644)
 			var out bytes.Buffer
 			b := *m
 			b.stdout, b.stderr = &out, &out
@@ -198,7 +199,7 @@ func TestCubeBuild(t *testing.T) {
 // its build steps are the run line of the machine that builds its layer.
 func TestProjectCube(t *testing.T) {
 	c, err := evalProjectCube([]byte(`
-cube(
+hyper9(
     net = ["proxy.example.com"],
     env = {"A": "1"},
     memory = "8G",
@@ -213,7 +214,7 @@ cube(
 		t.Errorf("layered %v, credentials %q", c.layered, c.credentials)
 	}
 	machine, err := c.machine.ToPlan()
-	if want := `# HYPERCUBE.star
+	if want := `# HYPER9.star
 net outbound
 netallow udp!127.0.0.1!65535
 netallow udp!::1!65535
@@ -221,13 +222,13 @@ netallow tcp!proxy.example.com!443
 memory 8G
 env A=1
 
-# HYPERCUBE.star, plan
+# HYPER9.star, plan
 allow read ./locked
 `; err != nil || machine != want {
 		t.Errorf("the project's machine lines are, %v:\n%s\nnot:\n%s", err, machine, want)
 	}
 	build, err := c.build.ToPlan()
-	if want := `# HYPERCUBE.star
+	if want := `# HYPER9.star
 netallow tcp!dl.example.com!443
 netallow tcp!git.example.com!22
 run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build make '/usr/local/bin/cubetool fetch -cache /srv/fetch https://dl.example.com/x /x ` + strings.Repeat("0", 64) + `'
@@ -236,19 +237,19 @@ run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' b
 	}
 
 	// Every argument may be left out, and with no steps there is no layer.
-	c, err = evalProjectCube([]byte(`cube(run = ["sh"])`), nil)
+	c, err = evalProjectCube([]byte(`hyper9(run = ["sh"])`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine, _ := c.machine.ToPlan(); c.layered || machine != "# HYPERCUBE.star\nrun sh\n" {
+	if machine, _ := c.machine.ToPlan(); c.layered || machine != "# HYPER9.star\nrun sh\n" {
 		t.Errorf("a project's file with run alone: layered %v, lines:\n%s", c.layered, machine)
 	}
 
 	for src, want := range map[string]string{
-		`cube(credentials = ["A"])`: "credentials",
-		`cube(run = [])`:            "run needs a program",
-		`cube(["sh"])`:              "by name",
-		``:                          "no call of cube()",
+		`hyper9(credentials = ["A"])`: "credentials",
+		`hyper9(run = [])`:            "run needs a program",
+		`hyper9(["sh"])`:              "by name",
+		``:                            "no call of hyper9()",
 	} {
 		if _, err := evalProjectCube([]byte(src), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
@@ -261,7 +262,7 @@ func TestProjectCubeOrPlans(t *testing.T) {
 	dir := top(t, "x9", "run sh\n", "")
 	for _, name := range []string{planFile, buildPlanFile} {
 		project := t.TempDir()
-		writeFile(t, filepath.Join(project, projectCubeFile), `cube(env = {"A": "1"})`, 0o644)
+		writeFile(t, filepath.Join(project, projectCubeFile), `hyper9(env = {"A": "1"})`, 0o644)
 		writeFile(t, filepath.Join(project, name), "env B=2\n", 0o644)
 		m := &machine{top: dir, dir: project, name: "x9", env: func(string) string { return "" }}
 		if _, err := m.plan(false); err == nil || !strings.Contains(err.Error(), name) {
@@ -294,13 +295,13 @@ def base():
 `)},
 		"self.star":  {Data: []byte(`load("self.star", "x")`)},
 		"cred.star":  {Data: []byte(`def c(): return layer(credentials = ["A"])`)},
-		"cube.star":  {Data: []byte(`cube(run = ["sh"])`)},
+		"cube.star":  {Data: []byte(`hyper9(run = ["sh"])`)},
 		"run.star":   {Data: []byte(`def r(): return layer(run = ["claude"])`)},
 		"wrong.star": {Data: []byte(`x = 1 // 0`)},
 	}
 	c, err := evalProjectCube([]byte(`
 load("tool.star", "tool")
-cube(
+hyper9(
     layers = [tool("1.0")],
     net = ["a.example.com", "own.example.com"],
     env = {"SHARED": "own"},
@@ -314,7 +315,7 @@ cube(
 		t.Errorf("layered %v, git identity %v", c.layered, c.gitIdentity)
 	}
 	machine, err := c.machine.ToPlan()
-	if want := `# HYPERCUBE.star
+	if want := `# HYPER9.star
 net outbound
 netallow udp!127.0.0.1!65535
 netallow udp!::1!65535
@@ -323,20 +324,20 @@ netallow udp!::1!65535
 netallow tcp!tool.example.com!443
 netallow tcp!a.example.com!443
 
-# HYPERCUBE.star
+# HYPER9.star
 netallow tcp!own.example.com!443
 
 # modules/tool.star
 memory 6G
 env TOOL=1.0
 
-# HYPERCUBE.star
+# HYPER9.star
 env SHARED=own
 
 # modules/tool.star, plan
 allow read ./tool
 
-# HYPERCUBE.star, plan
+# HYPER9.star, plan
 allow read ./own
 `; err != nil || machine != want {
 		t.Errorf("the machine's lines are, %v:\n%s\nnot:\n%s", err, machine, want)
@@ -345,14 +346,14 @@ allow read ./own
 	if want := `# modules/tool.star
 netallow tcp!dl.example.com!443
 
-# HYPERCUBE.star
+# HYPER9.star
 run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' build 'mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- base' 'install tool 1.0' make
 `; err != nil || build != want {
 		t.Errorf("the build's lines are, %v:\n%s\nnot:\n%s", err, build, want)
 	}
 
 	// A schematic's run can be a layer's.
-	if _, err := evalCube("x9", []byte(`load("run.star", "r")`+"\ncube(layers = [r()])"), modules); err != nil {
+	if _, err := evalCube("x9", []byte(`load("run.star", "r")`+"\nhyper9(layers = [r()])"), modules); err != nil {
 		t.Errorf("a schematic whose run is a layer's: %v", err)
 	}
 	for src, want := range map[string]string{
@@ -363,15 +364,15 @@ run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' b
 		`load("cred.star", "c")` + "\nc()":                   "credentials",
 		`load("cube.star", "x")`:                             "cube",
 		`load("wrong.star", "x")`:                            "modules/wrong.star",
-		`cube(layers = ["tool"])`:                            "not a layer",
-		`cube(layers = [layer(run = [])])`:                   "run needs a program",
+		`hyper9(layers = ["tool"])`:                          "not a layer",
+		`hyper9(layers = [layer(run = [])])`:                 "run needs a program",
 		`load("tool.star", "tool")` + "\nx = {tool('1'): 1}": "unhashable",
 	} {
 		if _, err := evalProjectCube([]byte(src), modules); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
 		}
 	}
-	if _, err := evalCube("x9", []byte(`cube(layers = [layer(env = {"A": "1"})])`), modules); err == nil || !strings.Contains(err.Error(), "no run") {
+	if _, err := evalCube("x9", []byte(`hyper9(layers = [layer(env = {"A": "1"})])`), modules); err == nil || !strings.Contains(err.Error(), "no run") {
 		t.Errorf("a schematic with no run in it or its layers: %v", err)
 	}
 }
@@ -390,7 +391,7 @@ def gems():
 		"specs.star": {Data: []byte(`SPECS = cache("specs")`)},
 	}
 	const src = `load("gems.star", "gems")
-cube(run = ["sh"], layers = [gems()], build = [apk("git"), sh("ls " + cache("b") + " " + cache("a") + " " + cache("a"))])
+hyper9(run = ["sh"], layers = [gems()], build = [apk("git"), sh("ls " + cache("b") + " " + cache("a") + " " + cache("a"))])
 after = cache("after")
 `
 	want := []string{"a", "after", "b", "docs", "gems", "specs"}
@@ -402,12 +403,12 @@ after = cache("after")
 		t.Errorf("the schematic's caches are %q, not %q", c.caches, want)
 	}
 	// One file's are not the next's.
-	if c, err = evalProjectCube([]byte(`cube(build = [sh("ls " + cache("own"))])`), modules); err != nil {
+	if c, err = evalProjectCube([]byte(`hyper9(build = [sh("ls " + cache("own"))])`), modules); err != nil {
 		t.Fatal(err)
 	} else if want := []string{"own"}; !slices.Equal(c.caches, want) {
 		t.Errorf("a project's caches are %q, not %q", c.caches, want)
 	}
-	if c, err = evalProjectCube([]byte(`cube(env = {"A": "b"})`), modules); err != nil {
+	if c, err = evalProjectCube([]byte(`hyper9(env = {"A": "b"})`), modules); err != nil {
 		t.Fatal(err)
 	} else if len(c.caches) != 0 {
 		t.Errorf("a cube that names no cache has %q", c.caches)
@@ -420,7 +421,7 @@ func TestRepoModules(t *testing.T) {
 	c, err := evalProjectCube([]byte(`
 load("git.star", "git")
 load("go.star", "go")
-cube(layers = [git(), go("1.27.5")])
+hyper9(layers = [git(), go("1.27.5")])
 `), os.DirFS(modulesDir))
 	if err != nil {
 		t.Fatal(err)
@@ -487,7 +488,7 @@ cube(layers = [git(), go("1.27.5")])
 	c, err = evalProjectCube([]byte(`
 load("git.star", "git")
 load("go.star", "go")
-cube(layers = [git(net = []), go("1.27.5", net = [])])
+hyper9(layers = [git(net = []), go("1.27.5", net = [])])
 `), os.DirFS(modulesDir))
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +498,7 @@ cube(layers = [git(net = []), go("1.27.5", net = [])])
 	}
 	c, err = evalProjectCube([]byte(`
 load("git.star", "git")
-cube(layers = [git(name = "Bot", email = "bot@example.com")])
+hyper9(layers = [git(name = "Bot", email = "bot@example.com")])
 `), os.DirFS(modulesDir))
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +506,7 @@ cube(layers = [git(name = "Bot", email = "bot@example.com")])
 	if machine, _ := c.machine.ToPlan(); c.gitIdentity || !strings.Contains(machine, "\nenv GIT_COMMITTER_EMAIL=bot@example.com\n") {
 		t.Errorf("git(name, email): identity from the host %v, lines:\n%s", c.gitIdentity, machine)
 	}
-	if _, err := evalProjectCube([]byte(`load("go.star", "go")`+"\ncube(layers = [go('0.0.1')])"), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "pins no hashes") {
+	if _, err := evalProjectCube([]byte(`load("go.star", "go")`+"\nhyper9(layers = [go('0.0.1')])"), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "pins no hashes") {
 		t.Errorf("Go of a version with no hashes: %v", err)
 	}
 }
@@ -519,7 +520,7 @@ func TestModuleHosts(t *testing.T) {
 		"docker.star": {"DOCKER_HOSTS", "REGISTRY_HOSTS"},
 	} {
 		for _, list := range lists {
-			c, err := evalProjectCube([]byte(`load("`+module+`", "`+list+`")`+"\ncube(net = "+list+`, env = {"N": str(len(`+list+`))})`), os.DirFS(modulesDir))
+			c, err := evalProjectCube([]byte(`load("`+module+`", "`+list+`")`+"\nhyper9(net = "+list+`, env = {"N": str(len(`+list+`))})`), os.DirFS(modulesDir))
 			if err != nil {
 				t.Errorf("%s's %s: %v", module, list, err)
 				continue
@@ -532,7 +533,7 @@ func TestModuleHosts(t *testing.T) {
 	}
 	c, err := evalProjectCube([]byte(`load("docker.star", "DOCKER_HOSTS")
 load("git.star", "GIT_HOSTS")
-cube(net = DOCKER_HOSTS + GIT_HOSTS)`), os.DirFS(modulesDir))
+hyper9(net = DOCKER_HOSTS + GIT_HOSTS)`), os.DirFS(modulesDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +558,7 @@ func TestCubeRoutes(t *testing.T) {
 	}
 	c, err := evalCube("x9", []byte(`
 load("api.star", "api")
-cube(
+hyper9(
     run = ["sh"],
     layers = [api()],
     credentials = ["OTHER"],
@@ -599,7 +600,7 @@ cube(
 
 	// A project's file has routes too, and names no variable of the
 	// host's; nor does a module's layer.
-	p, err := evalProjectCube([]byte(`cube(routes = [route("docs", "https://docs.example.com", env = {"DOCS": "{url}"}, headers = {"x-version": "2"})])`), nil)
+	p, err := evalProjectCube([]byte(`hyper9(routes = [route("docs", "https://docs.example.com", env = {"DOCS": "{url}"}, headers = {"x-version": "2"})])`), nil)
 	if err != nil || len(p.routes) != 1 || p.routes[0].from != projectCubeFile {
 		t.Fatalf("a project's routes are %v, %v", p, err)
 	}
@@ -607,33 +608,33 @@ cube(
 		t.Errorf("a project of routes alone adds the lines:\n%s", machine)
 	}
 	const keyed = `route("k", "https://example.com", headers = {"x-key": credential("HOME")})`
-	if _, err := evalProjectCube([]byte(`cube(routes = [`+keyed+`])`), nil); err == nil || !strings.Contains(err.Error(), "only a schematic") {
+	if _, err := evalProjectCube([]byte(`hyper9(routes = [`+keyed+`])`), nil); err == nil || !strings.Contains(err.Error(), "only a schematic") {
 		t.Errorf("a project's route with a credential: %v", err)
 	}
-	if _, err := evalCube("x9", []byte(`load("keys.star", "keys")`+"\ncube(run = ['sh'], layers = [keys()])"), modules); err == nil || !strings.Contains(err.Error(), "only a schematic") {
+	if _, err := evalCube("x9", []byte(`load("keys.star", "keys")`+"\nhyper9(run = ['sh'], layers = [keys()])"), modules); err == nil || !strings.Contains(err.Error(), "only a schematic") {
 		t.Errorf("a module's route with a credential: %v", err)
 	}
 
 	for src, want := range map[string]string{
-		`cube(run = ["sh"], routes = ["api"])`:                                                               "not a route()",
-		`route("a/b", "https://example.com")`:                                                                "no route's name",
-		`route("A", "https://example.com")`:                                                                  "no route's name",
-		`route("a")`:                                                                                         "to",
-		`route("a", "http://example.com")`:                                                                   "not an https:// URL",
-		`route("a", "example.com")`:                                                                          "not an https:// URL",
-		`route("a", "https://")`:                                                                             "names no host",
-		`route("a", "https://example.com/?x=1")`:                                                             "more than a host and a path",
-		`route("a", "https://user:pw@example.com")`:                                                          "more than a host and a path",
-		`route("a", "https://example.com", env = {"A-B": "{url}"})`:                                          "not a variable's name",
-		`route("a", "https://example.com", env = {"A": "1\n2"})`:                                             "a line of text",
-		`route("a", "https://example.com", env = {"A": 1})`:                                                  "a line of text",
-		`route("a", "https://example.com", headers = {"host": "x"})`:                                         "gateway's own header",
-		`route("a", "https://example.com", headers = {"a b": "x"})`:                                          "no header's name",
-		`route("a", "https://example.com", headers = {"x": 1})`:                                              "not a string or a credential()",
-		`route("a", "https://example.com", headers = {"x": "1\n2"})`:                                         "newline",
-		`route("a", "https://example.com", headers = {"x": credential("K", "1\n2")})`:                        "newline",
-		`credential("A=b")`:                                                                                  "no variable's name",
-		`cube(run = ["sh"], credentials = ["K"], routes = [` + strings.Replace(keyed, "HOME", "K", 1) + `])`: "one or the other",
+		`hyper9(run = ["sh"], routes = ["api"])`:                                      "not a route()",
+		`route("a/b", "https://example.com")`:                                         "no route's name",
+		`route("A", "https://example.com")`:                                           "no route's name",
+		`route("a")`:                                                                  "to",
+		`route("a", "http://example.com")`:                                            "not an https:// URL",
+		`route("a", "example.com")`:                                                   "not an https:// URL",
+		`route("a", "https://")`:                                                      "names no host",
+		`route("a", "https://example.com/?x=1")`:                                      "more than a host and a path",
+		`route("a", "https://user:pw@example.com")`:                                   "more than a host and a path",
+		`route("a", "https://example.com", env = {"A-B": "{url}"})`:                   "not a variable's name",
+		`route("a", "https://example.com", env = {"A": "1\n2"})`:                      "a line of text",
+		`route("a", "https://example.com", env = {"A": 1})`:                           "a line of text",
+		`route("a", "https://example.com", headers = {"host": "x"})`:                  "gateway's own header",
+		`route("a", "https://example.com", headers = {"a b": "x"})`:                   "no header's name",
+		`route("a", "https://example.com", headers = {"x": 1})`:                       "not a string or a credential()",
+		`route("a", "https://example.com", headers = {"x": "1\n2"})`:                  "newline",
+		`route("a", "https://example.com", headers = {"x": credential("K", "1\n2")})`: "newline",
+		`credential("A=b")`:                                                           "no variable's name",
+		`hyper9(run = ["sh"], credentials = ["K"], routes = [` + strings.Replace(keyed, "HOME", "K", 1) + `])`: "one or the other",
 	} {
 		_, err := evalCube("x9", []byte(src), nil)
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -641,6 +642,58 @@ cube(
 		} else if strings.Contains(err.Error(), "user:pw") {
 			t.Errorf("%s\ngives an error with the URL's password: %v", src, err)
 		}
+	}
+}
+
+// forgejo builds a Forgejo route from its server, with the secret and the
+// private Go hosts; only a schematic can include it.
+func TestForgejo(t *testing.T) {
+	c, err := evalCube("x9", []byte(`
+load("forgejo.star", "forgejo")
+hyper9(
+    run = ["sh"],
+    routes = [forgejo("https://git.example.com/", private = ["example.com", "*.internal.example"])],
+)
+`), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.routes) != 1 {
+		t.Fatalf("forgejo made %d routes", len(c.routes))
+	}
+	r := c.routes[0]
+	if r.name != "forge" || r.to.String() != "https://git.example.com" || !r.build {
+		t.Errorf("the route is %s to %s, build %v", r.name, r.to, r.build)
+	}
+	if want := []string{"tcp!example.com!443", "tcp!*.internal.example!443"}; !slices.Equal(r.net, want) {
+		t.Errorf("the route's net is %q, not %q", r.net, want)
+	}
+	if s := r.secret(); s == nil || s.name != "forge" || s.prefix != "Bearer " ||
+		s.login != "Make a Forgejo token for https://git.example.com with read access to the private repositories." {
+		t.Errorf("the route's secret is %v", s)
+	}
+	if !slices.Contains(r.env, [2]string{"GOPRIVATE", "example.com,*.internal.example"}) {
+		t.Errorf("the route's env is %q", r.env)
+	}
+	var gitConfig string
+	for _, kv := range r.env {
+		if kv[0] == "GIT_CONFIG_PARAMETERS" {
+			gitConfig = kv[1]
+		}
+	}
+	for _, want := range []string{
+		"'url.{url}/.insteadOf'='https://git.example.com/'",
+		"'http.{url}/.extraHeader'='Authorization: Bearer {token}'",
+	} {
+		if !strings.Contains(gitConfig, want) {
+			t.Errorf("the route's Git config has no %q: %q", want, gitConfig)
+		}
+	}
+	if _, err := evalProjectCube([]byte(`
+load("forgejo.star", "forgejo")
+hyper9(routes = [forgejo("https://git.example.com")])
+`), os.DirFS(modulesDir)); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
+		t.Errorf("a project's forgejo route: %v", err)
 	}
 }
 
@@ -653,7 +706,7 @@ func TestReadonly(t *testing.T) {
 	}
 	c, err := evalProjectCube([]byte(`
 load("docs.star", "docs")
-cube(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), modules)
+hyper9(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), modules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,13 +719,13 @@ cube(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), mod
 	if !slices.Equal(c.readonly, want) {
 		t.Errorf("readonly is %q, not %q", c.readonly, want)
 	}
-	if c, err := evalCube("x9", []byte(`cube(run = ["sh"], readonly = ["vendor"])`), nil); err != nil || !slices.Equal(c.readonly, []readonly{{"vendor", cubeFile("x9")}}) {
+	if c, err := evalCube("x9", []byte(`hyper9(run = ["sh"], readonly = ["vendor"])`), nil); err != nil || !slices.Equal(c.readonly, []readonly{{"vendor", cubeFile("x9")}}) {
 		t.Errorf("a schematic's readonly is %q, %v", c.readonly, err)
 	}
 	for _, p := range []any{"", ".", "./", "..", "../x", "a/../../x", "/etc", ".env", "./.env/x", ".hypercube", ".hypercube/x9/home", "a\nb", 1} {
-		src := fmt.Sprintf("cube(readonly = [%q])", p)
+		src := fmt.Sprintf("hyper9(readonly = [%q])", p)
 		if n, ok := p.(int); ok {
-			src = fmt.Sprintf("cube(readonly = [%d])", n)
+			src = fmt.Sprintf("hyper9(readonly = [%d])", n)
 		}
 		if c, err := evalProjectCube([]byte(src), nil); err == nil {
 			t.Errorf("readonly = [%q] is taken, as %q", p, c.readonly)
@@ -687,7 +740,7 @@ cube(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), mod
 func TestGoTools(t *testing.T) {
 	c, err := evalProjectCube([]byte(`
 load("go.star", "go")
-cube(layers = [go("1.27.5", modules = False, tools = ["example.com/cmd/a@v1.0.0", "example.com/b@latest"])])
+hyper9(layers = [go("1.27.5", modules = False, tools = ["example.com/cmd/a@v1.0.0", "example.com/b@latest"])])
 `), os.DirFS(modulesDir))
 	if err != nil {
 		t.Fatal(err)
@@ -712,7 +765,7 @@ cube(layers = [go("1.27.5", modules = False, tools = ["example.com/cmd/a@v1.0.0"
 
 	for _, tool := range []string{"example.com/a", "example.com/a@v1; rm -rf /", "example.com/a@$(x)", "a b@v1"} {
 		src := `load("go.star", "go")
-cube(layers = [go("1.27.5", tools = [%q])])`
+hyper9(layers = [go("1.27.5", tools = [%q])])`
 		if _, err := evalProjectCube([]byte(fmt.Sprintf(src, tool)), os.DirFS(modulesDir)); err == nil {
 			t.Errorf("the tool %q is taken", tool)
 		}
@@ -728,7 +781,7 @@ func TestCubeSecrets(t *testing.T) {
 	}
 	c, err := evalCube("x9", []byte(`
 KEY = secret("api", prefix = "Bearer ", login = "The settings page makes one.")
-cube(
+hyper9(
     run = ["sh"],
     routes = [
         route("api", "https://api.example.com", swap = {"authorization": KEY, "x-api-key": secret("api")},
@@ -751,10 +804,10 @@ cube(
 	}
 
 	const kept = `route("k", "https://example.com", swap = {"x-key": secret("k")})`
-	if _, err := evalProjectCube([]byte(`cube(routes = [`+kept+`])`), nil); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
+	if _, err := evalProjectCube([]byte(`hyper9(routes = [`+kept+`])`), nil); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
 		t.Errorf("a project's route with a secret: %v", err)
 	}
-	if _, err := evalCube("x9", []byte(`load("kept.star", "kept")`+"\ncube(run = ['sh'], layers = [kept()])"), modules); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
+	if _, err := evalCube("x9", []byte(`load("kept.star", "kept")`+"\nhyper9(run = ['sh'], layers = [kept()])"), modules); err == nil || !strings.Contains(err.Error(), "only a schematic names the host's secrets") {
 		t.Errorf("a module's route with a secret: %v", err)
 	}
 
@@ -764,16 +817,16 @@ cube(
 		`secret("")`:                      "no secret's name",
 		`secret("a", "1\n")`:              "newline",
 		`secret("a", login = "one\ntwo")`: "newline",
-		`route("a", "https://example.com", swap = {"x-key": "a"})`:                               "not a secret()",
-		`route("a", "https://example.com", swap = {"x-key": credential("K")})`:                   "not a secret()",
-		`route("a", "https://example.com", swap = {"host": secret("a")})`:                        "gateway's own header",
-		`route("a", "https://example.com", swap = {"a b": secret("a")})`:                         "no header's name",
-		`route("a", "https://example.com", swap = {1: secret("a")})`:                             "not a header's name",
-		`route("a", "https://example.com", swap = {"x-a": secret("a"), "x-b": secret("b")})`:     "a route has one secret",
-		`route("a", "https://example.com", env = {"A": "{token}"})`:                              "no swap that names one",
-		`route("a", "https://example.com", headers = {"x-key": secret("a")})`:                    "not a string or a credential()",
-		`cube(run = ["sh"], routes = [route("a", "https://example.com", swap = [secret("a")])])`: "swap",
-		`cube(run = ["sh"], credentials = [secret("a")])`:                                        "credentials",
+		`route("a", "https://example.com", swap = {"x-key": "a"})`:                                 "not a secret()",
+		`route("a", "https://example.com", swap = {"x-key": credential("K")})`:                     "not a secret()",
+		`route("a", "https://example.com", swap = {"host": secret("a")})`:                          "gateway's own header",
+		`route("a", "https://example.com", swap = {"a b": secret("a")})`:                           "no header's name",
+		`route("a", "https://example.com", swap = {1: secret("a")})`:                               "not a header's name",
+		`route("a", "https://example.com", swap = {"x-a": secret("a"), "x-b": secret("b")})`:       "a route has one secret",
+		`route("a", "https://example.com", env = {"A": "{token}"})`:                                "no swap that names one",
+		`route("a", "https://example.com", headers = {"x-key": secret("a")})`:                      "not a string or a credential()",
+		`hyper9(run = ["sh"], routes = [route("a", "https://example.com", swap = [secret("a")])])`: "swap",
+		`hyper9(run = ["sh"], credentials = [secret("a")])`:                                        "credentials",
 	} {
 		if _, err := evalCube("x9", []byte(src), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)

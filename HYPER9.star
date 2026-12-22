@@ -1,4 +1,4 @@
-# HYPERCUBE.star: hypercube as a project. What it adds to the machine of a
+# HYPER9.star: hypercube as a project. What it adds to the machine of a
 # harness that works on it, and the layer it builds on the harness's root:
 # git, committing as the host's git user, and Go, the version go.mod names,
 # with the modules go.mod names and what bin/test runs, goimports and
@@ -18,7 +18,7 @@
 load("git.star", "git")
 load("go.star", "go")
 
-cube(
+hyper9(
     layers = [git(), go("1.27.5", tools = [
         "golang.org/x/tools/cmd/goimports@latest",
         "honnef.co/go/tools/cmd/staticcheck@latest",

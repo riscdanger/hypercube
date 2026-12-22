@@ -9,7 +9,7 @@
 // AGENTS.plan and build.plan.
 //
 // A project is the directory the program is run in, the one a machine
-// works on. Its HYPERCUBE.star (cube.go), or else its AGENTS.plan, is lines
+// works on. Its HYPER9.star (cube.go), or else its AGENTS.plan, is lines
 // on top of the schematic's, and that file's build steps, or else its
 // build.plan, build a layer of its own on the harness's. This package
 // builds the roots (build.go), puts the plans together (package plans), and
@@ -57,7 +57,7 @@ const (
 	baseDir      = "alpine"
 	layerDir     = "layer"         // the harness, installed by the schematic's build.plan
 	stampFile    = "built"         // made when a build of layerDir ends well
-	projectDir   = "project"       // the project's layer, built by its HYPERCUBE.star or build.plan
+	projectDir   = "project"       // the project's layer, built by its HYPER9.star or build.plan
 	projectStamp = "project.built" // what projectDir was built from
 
 	// The downloads a build keeps for the next, in the user's dataDir:

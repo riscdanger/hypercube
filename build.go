@@ -178,7 +178,7 @@ const alpinePackages = "tcp!dl-cdn.alpinelinux.org!443"
 // which takes the build's writes. The project is its working directory,
 // read-only, the cache is at cacheMount, the tools are in its root, and
 // its network is Alpine's packages. The lines of the
-// project's HYPERCUBE.star or build.plan are added: a run line, and what
+// project's HYPER9.star or build.plan are added: a run line, and what
 // else the build needs.
 func (m *machine) projectPlan() (plans.Builder, error) {
 	file, own, err := m.projectBuild()

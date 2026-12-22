@@ -94,7 +94,7 @@ deny read ./.hypercube/x9/project
 deny read ./.hypercube/x9/project.built
 
 # hypercube, without --edit
-deny read ./HYPERCUBE.star
+deny read ./HYPER9.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 allow read ./schematics
@@ -188,7 +188,7 @@ deny read ./.hypercube/x9/project
 deny read ./.hypercube/x9/project.built
 
 # hypercube, without --edit
-deny read ./HYPERCUBE.star
+deny read ./HYPER9.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 
@@ -229,7 +229,7 @@ deny read ./.hypercube/x9/project
 deny read ./.hypercube/x9/project.built
 
 # hypercube, without --edit
-deny read ./HYPERCUBE.star
+deny read ./HYPER9.star
 allow read ./AGENTS.plan
 allow read ./build.plan
 
@@ -344,7 +344,7 @@ func TestCli(t *testing.T) {
 		t.Errorf("a schematic that isn't built: %v", err)
 	}
 	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
-	const guards = "# hypercube, without --edit\ndeny read ./HYPERCUBE.star\ndeny read ./AGENTS.plan\ndeny read ./build.plan\n\n"
+	const guards = "# hypercube, without --edit\ndeny read ./HYPER9.star\ndeny read ./AGENTS.plan\ndeny read ./build.plan\n\n"
 	ran := func(args, guards string) string {
 		return "in " + project + "\narguments: --plan /dev/fd/3 -- " + args + "\n" +
 			"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.hypercube/vm/alpine:#L:ro'\nrun sh\n\n" +
@@ -446,7 +446,7 @@ func TestProjectCubePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const src = `cube(memory = "8G", env = {"GOPROXY": "off"}, build = [sh("sh ./setup.sh")], build_net = ["proxy.golang.org"])`
+	const src = `hyper9(memory = "8G", env = {"GOPROXY": "off"}, build = [sh("sh ./setup.sh")], build_net = ["proxy.golang.org"])`
 	writeFile(t, filepath.Join(project, projectCubeFile), src, 0o644)
 	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(string) string { return "" }}
 	p, err := m.plan(false)
@@ -462,7 +462,7 @@ dir './.hypercube/x9/project:#L:ro'
 # schematics/x9/AGENTS.plan
 run claude
 
-# HYPERCUBE.star
+# HYPER9.star
 memory 8G
 env GOPROXY=off
 
@@ -472,7 +472,7 @@ deny read ./.hypercube/x9/project
 deny read ./.hypercube/x9/project.built
 
 # hypercube, without --edit
-allow read ./HYPERCUBE.star
+allow read ./HYPER9.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 `; err != nil || got != want {
@@ -484,7 +484,7 @@ deny read ./build.plan
 		t.Fatal(err)
 	}
 	got, err = p.ToPlan()
-	if want := "\n# HYPERCUBE.star\nnetallow tcp!proxy.golang.org!443\nrun /bin/sh -euc "; err != nil || !strings.Contains(got, want) || !strings.Contains(got, " build 'sh ./setup.sh'\n") {
+	if want := "\n# HYPER9.star\nnetallow tcp!proxy.golang.org!443\nrun /bin/sh -euc "; err != nil || !strings.Contains(got, want) || !strings.Contains(got, " build 'sh ./setup.sh'\n") {
 		t.Errorf("the plan that builds the project's layer is, %v:\n%s\nwith no %q", err, got, want)
 	}
 
@@ -510,7 +510,7 @@ deny read ./build.plan
 	}
 
 	// With no build steps, the project has no layer.
-	writeFile(t, filepath.Join(project, projectCubeFile), `cube(env = {"A": "1"})`, 0o644)
+	writeFile(t, filepath.Join(project, projectCubeFile), `hyper9(env = {"A": "1"})`, 0o644)
 	m.projectEvaluated = nil
 	if wants, err := m.projectWants(); wants != "" || err != nil {
 		t.Errorf("a project's file with no steps wants a layer: %q, %v", wants, err)
@@ -530,7 +530,7 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, cubeFile("x9")), `cube(
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), `hyper9(
     run = ["sh"],
     routes = [
         route("api", "https://api.example.com", env = {"API_URL": "{url}/v1", "API_KEY": "none"},
@@ -544,7 +544,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(project, projectCubeFile),
-		`cube(routes = [route("docs", "https://other.example.com", env = {"DOCS_URL": "{url}"})])`, 0o644)
+		`hyper9(routes = [route("docs", "https://other.example.com", env = {"DOCS_URL": "{url}"})])`, 0o644)
 	host := map[string]string{}
 	m := &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(name string) string { return host[name] }}
 	text := func() string {
@@ -570,7 +570,7 @@ func TestRoutes(t *testing.T) {
 
 	// The host has no API_KEY: the route that holds it is not made, and
 	// the project's docs is in place of the schematic's.
-	const docs = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# HYPERCUBE.star, route docs\nenv DOCS_URL=http://127.0.0.1:0/TOKEN/docs\n"
+	const docs = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# HYPER9.star, route docs\nenv DOCS_URL=http://127.0.0.1:0/TOKEN/docs\n"
 	if got := names(); got != "docs other.example.com" {
 		t.Errorf("with no credential on the host, the routes are %s", got)
 	}
@@ -613,7 +613,7 @@ func TestBuildRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, schematicsDir, "x9.star"), `cube(
+	writeFile(t, filepath.Join(dir, schematicsDir, "x9.star"), `hyper9(
     run = ["sh"],
     routes = [
         route("built", "https://built.example.com", env = {"BUILT": "{url}"},
@@ -625,7 +625,7 @@ func TestBuildRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(project, projectCubeFile), `cube(build = [sh("true")])`, 0o644)
+	writeFile(t, filepath.Join(project, projectCubeFile), `hyper9(build = [sh("true")])`, 0o644)
 	m := &machine{top: dir, data: filepath.Join(dir, dataDir), dir: project, name: "x9",
 		env: func(string) string { return "" }}
 	stop, err := m.serveBuild()
@@ -714,20 +714,20 @@ func TestGitIdentity(t *testing.T) {
 		}
 		return p.ToPlan()
 	}
-	got, err := text("load('git.star', 'git')\ncube(layers = [git()])")
+	got, err := text("load('git.star', 'git')\nhyper9(layers = [git()])")
 	if want := "\n# hypercube, git config\nenv 'GIT_AUTHOR_NAME=Host User'\nenv 'GIT_COMMITTER_NAME=Host User'\n" +
 		"env GIT_AUTHOR_EMAIL=host@example.com\nenv GIT_COMMITTER_EMAIL=host@example.com\n"; err != nil || !strings.HasSuffix(got, want) {
 		t.Errorf("git(): the plan is, %v:\n%s\nwith no %q", err, got, want)
 	}
-	got, err = text("load('git.star', 'git')\ncube(layers = [git(name = 'Bot')])")
+	got, err = text("load('git.star', 'git')\nhyper9(layers = [git(name = 'Bot')])")
 	if err != nil || !strings.Contains(got, "\nenv GIT_AUTHOR_NAME=Bot\n") || strings.Contains(got, "Host User") || !strings.Contains(got, "\nenv GIT_AUTHOR_EMAIL=host@example.com\n") {
 		t.Errorf("git(name): the plan is, %v:\n%s", err, got)
 	}
-	if got, err = text(`cube(env = {"A": "1"})`); err != nil || strings.Contains(got, "GIT_") {
+	if got, err = text(`hyper9(env = {"A": "1"})`); err != nil || strings.Contains(got, "GIT_") {
 		t.Errorf("with no git(), the plan is, %v:\n%s", err, got)
 	}
 	host["user.name"] = "Two\nLines"
-	if _, err := text("load('git.star', 'git')\ncube(layers = [git()])"); err == nil || !strings.Contains(err.Error(), "newline") {
+	if _, err := text("load('git.star', 'git')\nhyper9(layers = [git()])"); err == nil || !strings.Contains(err.Error(), "newline") {
 		t.Errorf("a git user.name with a newline: %v", err)
 	}
 }
@@ -745,7 +745,7 @@ func TestGuarded(t *testing.T) {
 	writeFile(t, filepath.Join(dir, schematicsDir, "x9", planFile), "run sh\n", 0o644)
 	writeFile(t, filepath.Join(dir, modulesDir, "docs.star"), `def docs(): return layer(readonly = ["docs"])`, 0o644)
 	writeFile(t, filepath.Join(project, projectCubeFile), `load("docs.star", "docs")
-cube(layers = [docs()], readonly = ["keys", "docs"])`, 0o644)
+hyper9(layers = [docs()], readonly = ["keys", "docs"])`, 0o644)
 	writeFile(t, filepath.Join(project, "docs", "README"), "", 0o644)
 	m := &machine{h9: "h9", top: dir, data: filepath.Join(project, "data"), dir: project, name: "x9", env: func(string) string { return "" }}
 	text := func(edit bool) string {
@@ -761,7 +761,7 @@ cube(layers = [docs()], readonly = ["keys", "docs"])`, 0o644)
 # modules/docs.star, readonly
 allow read ./docs
 
-# HYPERCUBE.star, readonly
+# HYPER9.star, readonly
 deny read ./keys
 `
 	if got, want := text(false), `# schematics/x9/AGENTS.plan
@@ -773,7 +773,7 @@ deny read ./.hypercube/x9/project
 deny read ./.hypercube/x9/project.built
 
 # hypercube, without --edit
-allow read ./HYPERCUBE.star
+allow read ./HYPER9.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 allow read './tools/hyper cube/schematics'

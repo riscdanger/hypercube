@@ -803,7 +803,7 @@ func TestProject(t *testing.T) {
 // readonly names, which --edit leaves read-only.
 func TestProjectCubeBuild(t *testing.T) {
 	each(t, func(t *testing.T, top *machine) {
-		const src = `cube(
+		const src = `hyper9(
     env = {"PROJECT": "made"},
     plan = "allow read ./locked\n",
     readonly = ["frozen", "absent"],
@@ -856,7 +856,7 @@ func TestProjectCubeBuild(t *testing.T) {
 		}
 
 		// A step that fails ends the build, and leaves no layer to run on.
-		writeFile(t, filepath.Join(m.dir, projectCubeFile), `cube(build = [sh("false"), sh("echo x > /etc/`+bothFile+`")])`, 0o644)
+		writeFile(t, filepath.Join(m.dir, projectCubeFile), `hyper9(build = [sh("false"), sh("echo x > /etc/`+bothFile+`")])`, 0o644)
 		m.projectEvaluated = nil
 		if err := m.buildProject(deadline(t), false); err == nil {
 			t.Errorf("a build with a step that fails ends well:\n%s", &said)
@@ -891,12 +891,12 @@ func TestBareProject(t *testing.T) {
 			{true, "echo x > " + dataDir + "/new"},
 			// A file of the project's lines the machine makes is the next
 			// machine's, with --edit alone.
-			{false, "echo 'cube(env = {\"MADE\": \"here\"})' > " + projectCubeFile},
+			{false, "echo 'hyper9(env = {\"MADE\": \"here\"})' > " + projectCubeFile},
 			{false, "echo x > " + planFile},
 		})
 		m.edit = true
 		decide(t, func(script string) string { return guest(t, m, "sh", "-c", script) }, []check{
-			{true, "echo 'cube(env = {\"MADE\": \"here\"})' > " + projectCubeFile},
+			{true, "echo 'hyper9(env = {\"MADE\": \"here\"})' > " + projectCubeFile},
 		})
 		entries, err := os.ReadDir(m.dir)
 		if err != nil {
@@ -1033,7 +1033,7 @@ func TestPlanRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeFile(t, filepath.Join(m.top, cubeFile(m.name)), fmt.Sprintf(`cube(
+	writeFile(t, filepath.Join(m.top, cubeFile(m.name)), fmt.Sprintf(`hyper9(
     run = ["sh"],
     routes = [
         route("up", %q, env = {"UP_URL": "{url}"}, headers = {"x-key": credential("UP_KEY", prefix = "Bearer ")}),
@@ -1132,7 +1132,7 @@ func TestBuildCache(t *testing.T) {
 		// that goes to the web fails.
 		const nowhere = "https://dl-cdn.alpinelinux.org/hypercube/none"
 		writeFile(t, filepath.Join(top.cache(), "fetch", sum), data, 0o644)
-		src := `cube(build = [
+		src := `hyper9(build = [
     fetch("` + nowhere + `", to = "/etc/fetched", sha256 = "` + sum + `"),
     sh("echo kept > " + cache("t") + "/note"),
 ])
@@ -1151,7 +1151,7 @@ func TestBuildCache(t *testing.T) {
 		}
 
 		// Another project's build reads what the first kept.
-		other := project(t, top, map[string]string{projectCubeFile: `cube(build = [sh("grep -q kept " + cache("t") + "/note")])`})
+		other := project(t, top, map[string]string{projectCubeFile: `hyper9(build = [sh("grep -q kept " + cache("t") + "/note")])`})
 		other.stdout, other.stderr = &said, &said
 		if err := other.buildProject(deadline(t), false); err != nil {
 			t.Errorf("another project's build doesn't read the cache: %v\n%s", err, &said)
@@ -1190,7 +1190,7 @@ func TestPlanSecrets(t *testing.T) {
 	}))
 	t.Cleanup(host.Close)
 
-	writeFile(t, filepath.Join(m.top, cubeFile(m.name)), fmt.Sprintf(`cube(
+	writeFile(t, filepath.Join(m.top, cubeFile(m.name)), fmt.Sprintf(`hyper9(
     run = ["sh"],
     routes = [
         route("up", %q, env = {"UP_URL": "{url}", "UP_TOKEN": "{token}"}, swap = {"authorization": secret("up", prefix = "Bearer ")}),

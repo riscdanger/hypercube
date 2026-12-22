@@ -246,7 +246,7 @@ func TestBuildCaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, cubeFile("x9")), `cube(run = ["sh"], build = [sh("ls " + cache("harness"))])`, 0o644)
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), `hyper9(run = ["sh"], build = [sh("ls " + cache("harness"))])`, 0o644)
 	writeFile(t, filepath.Join(dir, modulesDir, "gems.star"), `GEMS = cache("gems")
 
 def gems():
@@ -254,7 +254,7 @@ def gems():
 `, 0o644)
 	project := t.TempDir()
 	writeFile(t, filepath.Join(project, projectCubeFile), `load("gems.star", "gems")
-cube(layers = [gems()], build = [sh("ls " + cache("project"))])
+hyper9(layers = [gems()], build = [sh("ls " + cache("project"))])
 `, 0o644)
 	var said bytes.Buffer
 	m := &machine{top: dir, src: repoDir(t), data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(string) string { return "" }, stdout: &said, stderr: &said}

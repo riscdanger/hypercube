@@ -2,9 +2,9 @@
 # and the hosts it reaches.
 #
 #   load("git.star", "git")
-#   cube(layers = [git()])
-#   cube(layers = [git(name = "Build Bot", email = "bot@example.com")])
-#   cube(layers = [git(net = [])])
+#   hyper9(layers = [git()])
+#   hyper9(layers = [git(name = "Build Bot", email = "bot@example.com")])
+#   hyper9(layers = [git(net = [])])
 #
 # With no name or email, the machine gets the host's, as git on the host
 # has them for the project: hypercube reads user.name and user.email when

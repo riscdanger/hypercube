@@ -3,10 +3,14 @@
 #   bin/cube build claude9      build its Linux root, in ~/.hypercube/vm/
 #   bin/cube run claude9        start it on the working directory
 #   bin/cube print -l claude9   every line of its plan, hypercube's too
+#   bin/cube login claude9 claude  keep Claude's token on the host
+#   bin/cube login claude9 forge   keep the Forgejo token on the host
 #
 # AGENTS.md, under Cubes, says what each word here does.
 
-cube(
+load("forgejo.star", "forgejo")
+
+hyper9(
     run = ["claude"],
     memory = "4G",
 
@@ -19,7 +23,7 @@ cube(
     ],
     env = {"DISABLE_AUTOUPDATER": "1"},
 
-    # A login stays on the host. `hypercube login claude9` keeps a
+    # A login stays on the host. `hypercube login claude9 claude` keeps a
     # subscription's token in gopass, once, for every project. With one
     # there, the machine has a token in its place, manifold:claude:USER,
     # which says which secret and is none, and Claude Code's requests go to
@@ -49,6 +53,7 @@ cube(
             headers = {"x-api-key": credential("ANTHROPIC_API_KEY")},
             env = {"ANTHROPIC_BASE_URL": "{url}", "ANTHROPIC_API_KEY": "manifold"},
         ),
+        forgejo("https://git.assembly.forum", private = ["quorum.dev"]),  # TEMP: private projects
     ],
 
     # With neither, use /login in the machine; the login is kept in the
