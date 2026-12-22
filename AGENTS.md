@@ -64,7 +64,7 @@ It calls `cube` once, with arguments by name:
 - `layers`: what modules' functions return, in order, under what the call itself says.
 
 `cache(name)` is where a build keeps downloads of its kind for the next, `/srv/NAME` in every machine that builds a layer: `cache("gems")`.
-It is a path, and the first step to use it makes it: `mkdir -p`, as `fetch` and `apk` do.
+A step finds the directory there: hypercube makes it on the host, in `~/.hypercube/cache/`, before a build of a cube that names it, in a module it loads too.
 Every project's builds share it, and no machine to work in reaches it, so a step checks what it takes from it: `fetch` by its hash, apk by its repository's signed index, and `go.star` by `go.sum`.
 `fetch` keeps its files in `cache("fetch")`, and `apk` its packages in `cache("apk")`, reading the repository's index again each build.
 

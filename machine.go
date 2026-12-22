@@ -218,10 +218,20 @@ func (m *machine) cache() string {
 }
 
 // prepareBuild makes what a machine that builds a layer mounts of the
-// user's dataDir: the cache, when there is none, and the tools, built.
-func (m *machine) prepareBuild(ctx context.Context) error {
+// user's dataDir: the cache, when there is none, and the tools, built. In
+// the cache it makes the directory of each cache c names, the cube whose
+// layer is to be built, so that a step finds what cache() returned. c is
+// nil for plan files, which name none, and for a plan that is printed.
+func (m *machine) prepareBuild(ctx context.Context, c *cube) error {
 	if err := os.MkdirAll(m.cache(), 0o755); err != nil {
 		return err
+	}
+	if c != nil {
+		for _, name := range c.caches {
+			if err := os.MkdirAll(filepath.Join(m.cache(), name), 0o755); err != nil {
+				return err
+			}
+		}
 	}
 	return m.buildTools(ctx)
 }
@@ -846,7 +856,7 @@ func (m *machine) print(ctx context.Context, show printed) error {
 	}
 	if show.harnessBuild || show.projectBuild {
 		// h9 looks for what the plan mounts.
-		if err := m.prepareBuild(ctx); err != nil {
+		if err := m.prepareBuild(ctx, nil); err != nil {
 			return err
 		}
 	}

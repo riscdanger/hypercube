@@ -237,6 +237,60 @@ echo run >> runs
 	}
 }
 
+// A build makes the directory of each cache its cube names, in the user's
+// cache, before its machine starts: the schematic's for the schematic's
+// layer, and the project's, with its modules', for the project's. One
+// that is there is left as it is.
+func TestBuildCaches(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, cubeFile("x9")), `cube(run = ["sh"], build = [sh("ls " + cache("harness"))])`, 0o644)
+	writeFile(t, filepath.Join(dir, modulesDir, "gems.star"), `GEMS = cache("gems")
+
+def gems():
+    return layer(build = [sh("ls " + GEMS)])
+`, 0o644)
+	project := t.TempDir()
+	writeFile(t, filepath.Join(project, projectCubeFile), `load("gems.star", "gems")
+cube(layers = [gems()], build = [sh("ls " + cache("project"))])
+`, 0o644)
+	var said bytes.Buffer
+	m := &machine{top: dir, src: repoDir(t), data: filepath.Join(dir, dataDir), dir: project, name: "x9", env: func(string) string { return "" }, stdout: &said, stderr: &said}
+	// An h9 that says what the cache holds when it starts.
+	seen := filepath.Join(dir, "seen")
+	m.h9 = filepath.Join(dir, "h9")
+	writeFile(t, m.h9, "#!/bin/sh\nls '"+m.cache()+"' >> '"+seen+"' && echo -- >> '"+seen+"'\n", 0o755)
+
+	writeFile(t, filepath.Join(m.cache(), "gems", "kept"), "from another build\n", 0o644)
+	if err := m.buildLayer(context.Background(), false); err != nil {
+		t.Fatalf("the schematic's build: %v\n%s", err, &said)
+	}
+	if err := m.buildProject(context.Background(), false); err != nil {
+		t.Fatalf("the project's build: %v\n%s", err, &said)
+	}
+	got, err := os.ReadFile(seen)
+	if want := "gems\nharness\n--\ngems\nharness\nproject\n--\n"; err != nil || string(got) != want {
+		t.Errorf("the builds' machines started on a cache of %q, not %q: %v", got, want, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(m.cache(), "gems", "kept")); string(got) != "from another build\n" {
+		t.Errorf("a build left %q of what a cache held", got)
+	}
+
+	// A name that is no directory there ends the build before its machine.
+	if err := os.RemoveAll(filepath.Join(m.cache(), "project")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(m.cache(), "project"), "a file\n", 0o644)
+	if err := m.buildProject(context.Background(), true); err == nil {
+		t.Errorf("a build started on a cache that is a file:\n%s", &said)
+	}
+	if got, _ := os.ReadFile(seen); strings.Count(string(got), "--\n") != 2 {
+		t.Errorf("its machine started: the cache was seen as %q", got)
+	}
+}
+
 // cubetool is built for the machines' Linux, in the user's tools, from
 // hypercube's sources, and built again over the one there is.
 func TestBuildTools(t *testing.T) {

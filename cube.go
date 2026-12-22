@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -60,6 +61,7 @@ type cube struct {
 	gitIdentity bool          // whether the machine gets the host's git user
 	readonly    []readonly    // the project's paths the machine can't change
 	routes      []route       // what the machine reaches through MANIFOLD
+	caches      []string      // the caches its file and its modules name, for a build to make
 }
 
 // A readonly is a path of the project that a cube's readonly names, which
@@ -344,6 +346,8 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 		Load:  loader(modules),
 	}
 	thread.SetMaxExecutionSteps(maxSteps)
+	caches := map[string]bool{}
+	thread.SetLocal(cachesLocal, caches)
 	globals := predeclared()
 	globals["cube"] = starlark.NewBuiltin("cube", define)
 	_, err := starlark.ExecFileOptions(starlarkOptions, thread, file, src, globals)
@@ -356,6 +360,7 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 	if made == nil {
 		return nil, fmt.Errorf("%s: no call of cube()", file)
 	}
+	made.caches = slices.Sorted(maps.Keys(caches))
 	return made, nil
 }
 
@@ -392,6 +397,7 @@ func loader(modules fs.FS) func(*starlark.Thread, string) (starlark.StringDict, 
 		done[module] = nil
 		thread := &starlark.Thread{Name: module, Print: parent.Print, Load: load}
 		thread.SetMaxExecutionSteps(maxSteps)
+		thread.SetLocal(cachesLocal, parent.Local(cachesLocal))
 		globals, err := starlark.ExecFileOptions(starlarkOptions, thread, path.Join(modulesDir, module), src, predeclared())
 		if evalErr := (*starlark.EvalError)(nil); errors.As(err, &evalErr) {
 			err = errors.New(evalErr.Backtrace())
@@ -769,16 +775,25 @@ func cachePath(name string) string {
 	return path.Join(cacheMount, name)
 }
 
+// cachesLocal is where a thread has the caches named so far, a file's and
+// those of the modules it loads in one: cacheFn adds to them, and
+// evalStarlark gives them to the cube.
+const cachesLocal = "caches"
+
 // cacheFn is cache(name): where a build step keeps the downloads of its
 // kind for the next build, in every project. It is shared: a build checks
-// what it takes from one, as fetch() does by its hash.
-func cacheFn(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+// what it takes from one, as fetch() does by its hash. The directory is
+// there for the step: the cube has the name, and prepareBuild makes it.
+func cacheFn(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var name string
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name); err != nil {
 		return nil, err
 	}
 	if !cacheName.MatchString(name) {
 		return nil, fmt.Errorf("cache: %q is no cache's name: a word, such as \"gems\"", name)
+	}
+	if caches, ok := thread.Local(cachesLocal).(map[string]bool); ok {
+		caches[name] = true
 	}
 	return starlark.String(cachePath(name)), nil
 }

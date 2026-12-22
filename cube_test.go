@@ -376,6 +376,44 @@ run /bin/sh -euc 'for step; do echo "+ $step" >&2; /bin/sh -euc "$step"; done' b
 	}
 }
 
+// A cube has the caches its file names with cache(), and those the modules
+// it loads name, when they are loaded and when their functions are called:
+// each once, for a build to make. fetch() and apk() make their own.
+func TestCubeCaches(t *testing.T) {
+	modules := fstest.MapFS{
+		"gems.star": {Data: []byte(`load("specs.star", "SPECS")
+GEMS = cache("gems")
+
+def gems():
+    return layer(build = [sh("ls " + GEMS + " " + SPECS + " " + cache("docs"))])
+`)},
+		"specs.star": {Data: []byte(`SPECS = cache("specs")`)},
+	}
+	const src = `load("gems.star", "gems")
+cube(run = ["sh"], layers = [gems()], build = [apk("git"), sh("ls " + cache("b") + " " + cache("a") + " " + cache("a"))])
+after = cache("after")
+`
+	want := []string{"a", "after", "b", "docs", "gems", "specs"}
+	c, err := evalCube("x9", []byte(src), modules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.caches, want) {
+		t.Errorf("the schematic's caches are %q, not %q", c.caches, want)
+	}
+	// One file's are not the next's.
+	if c, err = evalProjectCube([]byte(`cube(build = [sh("ls " + cache("own"))])`), modules); err != nil {
+		t.Fatal(err)
+	} else if want := []string{"own"}; !slices.Equal(c.caches, want) {
+		t.Errorf("a project's caches are %q, not %q", c.caches, want)
+	}
+	if c, err = evalProjectCube([]byte(`cube(env = {"A": "b"})`), modules); err != nil {
+		t.Fatal(err)
+	} else if len(c.caches) != 0 {
+		t.Errorf("a cube that names no cache has %q", c.caches)
+	}
+}
+
 // This repository's modules, in a project's file as this repository's own
 // is: git, and Go of a pinned version, in the layer.
 func TestRepoModules(t *testing.T) {
@@ -389,6 +427,10 @@ cube(layers = [git(), go("1.27.5")])
 	}
 	machine, _ := c.machine.ToPlan()
 	build, _ := c.build.ToPlan()
+	// The cache go.star keeps the modules in, for a build to make.
+	if want := []string{"gomod"}; !slices.Equal(c.caches, want) {
+		t.Errorf("the cube's caches are %q, not %q", c.caches, want)
+	}
 	// In the machine, Go is the layer's and no other, and the hosts are
 	// each module's own: where code is, and Go's.
 	for _, want := range []string{

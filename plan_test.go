@@ -474,7 +474,7 @@ func TestPlanNetwork(t *testing.T) {
 // schematics/, read-only, and the cache, and no more.
 func TestBuildPlan(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
-		if err := m.prepareBuild(deadline(t)); err != nil {
+		if err := m.prepareBuild(deadline(t), nil); err != nil {
 			t.Fatal(err)
 		}
 		decide(t, func(script string) string {
@@ -1106,8 +1106,8 @@ func TestBuilt(t *testing.T) {
 // A build keeps its downloads in the user's cache, which every build
 // reaches at cacheMount and no machine to work in reaches: fetch() takes a
 // file from it by its hash, and from the web when the cache's file doesn't
-// match; what a build keeps in a module's cache() is the next build's, a
-// build of another project too.
+// match; a cache() is a directory a step finds made, and what a build
+// keeps in one is the next build's, a build of another project too.
 func TestBuildCache(t *testing.T) {
 	each(t, func(t *testing.T, top *machine) {
 		const data = "from the cache\n"
@@ -1118,7 +1118,7 @@ func TestBuildCache(t *testing.T) {
 		writeFile(t, filepath.Join(top.cache(), "fetch", sum), data, 0o644)
 		src := `cube(build = [
     fetch("` + nowhere + `", to = "/etc/fetched", sha256 = "` + sum + `"),
-    sh("mkdir -p " + cache("t") + " && echo kept > " + cache("t") + "/note"),
+    sh("echo kept > " + cache("t") + "/note"),
 ])
 `
 		m := project(t, top, map[string]string{projectCubeFile: src})

@@ -123,7 +123,11 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	if err := m.prepareBuild(ctx); err != nil {
+	c, err := m.cube()
+	if err != nil {
+		return err
+	}
+	if err := m.prepareBuild(ctx, c); err != nil {
 		return err
 	}
 	if err := empty(stamp, layer); err != nil {
@@ -270,7 +274,11 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if err := m.prepare(); err != nil {
 		return err
 	}
-	if err := m.prepareBuild(ctx); err != nil {
+	c, err := m.projectCube()
+	if err != nil {
+		return err
+	}
+	if err := m.prepareBuild(ctx, c); err != nil {
 		return err
 	}
 	if err := empty(stamp, m.vm(projectDir)); err != nil {
