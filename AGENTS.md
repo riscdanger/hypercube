@@ -16,7 +16,7 @@ The Go package beside them, with its program in `cmd/hypercube`, builds the root
 - `bin/cube build claude9` builds the machine's Linux root.
   First Alpine's minirootfs, checked against a pinned hash, and the schematic's layer, which its `build` steps install the harness in, inside h9: for claude9 that is Claude Code, from its apk repository.
   Both are in `~/.hypercube/vm/`, for every project, where no machine reaches them.
-  Then the project's layer, which the `build` steps of the project's `HYPERCUBE.star` make, in the project's `.hypercube/`: for this repository that is git, and Go and the modules `go.mod` names.
+  Then the project's layer, which the `build` steps of the project's `HYPERCUBE.star` make, in the project's `.hypercube/`: for this repository that is git, Go and the modules `go.mod` names, and `goimports` and `staticcheck`.
   A project's layer is built again when its steps have changed, a module's among them, or the harness's layer has been built again. A comment in `HYPERCUBE.star` changes nothing.
   `-f` builds the layers again, which is how the harness is upgraded, and what to do after a change to a script a step runs.
   A build keeps its downloads in `~/.hypercube/cache/`, for every project's next: a file `fetch` names, by its hash, Alpine's packages, and Go's modules. A build again downloads what has changed alone.
@@ -83,7 +83,7 @@ The layers' lines go in order, and the call's own last, so its `env`, `run`, `me
 Each line is from the file that says it: `print -l` shows `modules/go.star` above Go's.
 `load` reads `modules/` alone, by a name with no path, and a module can load another.
 
-- `go.star`: `go(version, sha256 = None, modules = True)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture, and the modules `go.mod` names: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`.
+- `go.star`: `go(version, sha256 = None, modules = True, tools = [])`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture; every module of `go.mod`'s graph, which `go mod tidy` reads: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`, or Go's checksum database where it has none; and `tools`, each a `package@version`, installed in `/usr/local/bin` with `go install`, every module checked against the checksum database.
 - `git.star`: `git(name = None, email = None)`, git, committing as the name and email given, or else as the host's git user.
 
 ## Layout
@@ -92,7 +92,7 @@ Each line is from the file that says it: `print -l` shows `modules/go.star` abov
 - `cube.go`: what a schematic or a project's `HYPERCUBE.star` can say, and the plans made from it.
 - `testdata/claude9/`: claude9's plans as they were by hand, for the test that reads and writes plans.
 - `HYPERCUBE.star`: hypercube as a project.
-  What it adds to a harness's machine, and the steps that build its layer, from `modules/`: git, and Go and the modules.
+  What it adds to a harness's machine, and the steps that build its layer, from `modules/`: git, Go and the modules, and what `bin/test` runs.
 - `plans/`: package plans, which builds h9 plans: `plans.New().Dir(...).NetAllow(...).Run(...).ToPlan()`.
   `Parse` reads a plan's text, `Layer` puts one plan's lines on another's, and each line keeps the file it is from.
 - `cmd/hypercube/`: the program, which runs the root package's `Command`.
@@ -120,7 +120,7 @@ If you are the agent a schematic runs, this is where you are.
   The plan of the machine you are in is set when it starts: say what you need, or, in a machine started with `--edit`, change `HYPERCUBE.star` for the next one, and tell the operator.
 - The userland is Alpine: musl, BusyBox, `bash`, `git`, and what the project's layer adds. You are uid 0, which grants nothing outside the plan.
   In this repository the layer adds git and Go, the version `go.mod` names. It adds the modules `go.mod` names too, in `$GOMODCACHE`. Go fetches no other toolchain or module: `GOTOOLCHAIN=local`, `GOPROXY=off`. git commits as the operator's git user.
-- `go test ./...` runs here, and `bin/test` doesn't: the machine has no `goimports` or `staticcheck`. The plan tests skip, since a machine has no h9, and the rest run.
+- `bin/fmt` and `bin/test` run here, with the `goimports` and `staticcheck` of the project's layer, and the modules `go mod tidy` reads. The plan tests skip, since a machine has no h9, and the rest run.
 - `/root`, your home, is the project's, and is kept between machines. Every other write to the root, and `/tmp`, is in memory and ends with the machine: what you install there lasts one run.
 - The network reaches only the hosts the plan's `netallow` lines name. Any other name fails to resolve, and a program can't listen.
 - The environment is the plans' `env` lines. Nothing comes from the host but the terminal's `TERM` and a credential.

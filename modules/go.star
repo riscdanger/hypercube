@@ -1,8 +1,9 @@
-# go.star: Go, in a layer of a harness's machine, and the modules a
-# project's go.mod names.
+# go.star: Go, in a layer of a harness's machine, the modules a project's
+# go.mod names, and Go's programs a project works with.
 #
 #   load("go.star", "go")
 #   cube(layers = [go("1.27.5")])
+#   cube(layers = [go("1.27.5", tools = ["golang.org/x/tools/cmd/goimports@latest"])])
 #
 # Go comes from its own archive, checked against the hash Go publishes:
 # https://go.dev/dl/. RELEASES pins the versions this module knows; for
@@ -10,14 +11,21 @@
 #
 # In the machine, Go is the toolchain to use, and fetches no other and no
 # module: the machine reaches no proxy. The modules are in the layer,
-# downloaded when it is built, each checked against go.sum: after a change
-# to go.mod, build the layer again with -f.
+# downloaded when it is built: every module of go.mod's graph, those the
+# tests of its modules import among them, which go mod tidy reads. After
+# a change to go.mod, build the layer again with -f.
 #
 # A build keeps the modules it downloads in cache("gomod"), for every
 # project's next build, and puts them in the layer from there, with the
-# cache as its proxy: Go checks each against go.sum as it takes it, so a
-# module another project's build left there that doesn't match fails the
-# build. The archive is kept in fetch()'s cache.
+# cache as its proxy: Go checks each as it takes it against go.sum, or
+# against Go's checksum database where go.sum has none, so a module
+# another project's build left there that doesn't match fails the build.
+# The archive is kept in fetch()'s cache.
+#
+# A tool, a package and its version, is installed in /usr/local/bin with
+# go install, from the cache where it has the modules and else from the
+# proxy, each module checked against the checksum database, and the
+# modules are kept in the cache. Its build is no part of the layer.
 
 RELEASES = {
     "1.27.5": {
@@ -35,8 +43,34 @@ GOMODCACHE = "/usr/local/gomod"
 # Where the build keeps them for the next, as Go lays out its own cache.
 SHARED = cache("gomod")
 
-def go(version, sha256 = None, modules = True):
-    """Go of the version given and, with modules, the modules go.mod names."""
+# Go's checksum database, through the proxy: the build reaches no other.
+SUMDB = "'sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'"
+
+# Where a tool's modules and build are while it is installed: in the
+# build's root, which the layer takes, until they are removed.
+TOOLS_MODCACHE = "/tmp/gotools"
+TOOLS_BUILD = "/tmp/gotools-build"
+
+# What a tool's name can't hold: it is a word of a shell's line.
+UNSAFE = " \t\n'\"$`;&|<>()\\*?[]{}!#~"
+
+def _tool(tool):
+    """The line of shell that installs tool, a package@version."""
+    if "@" not in tool:
+        fail("go.star: tool %r has no @version: a tool is a package and its version" % tool)
+    for c in tool.elems():
+        if c in UNSAFE:
+            fail("go.star: tool %r holds %r" % (tool, c))
+    return (
+        "GOTOOLCHAIN=local GOFLAGS=-modcacherw CGO_ENABLED=0 GOBIN=/usr/local/bin " +
+        "GOMODCACHE=%s GOCACHE=%s " % (TOOLS_MODCACHE, TOOLS_BUILD) +
+        "GOPROXY=file://%s/cache/download,https://proxy.golang.org GOSUMDB=%s " % (SHARED, SUMDB) +
+        "go install " + tool
+    )
+
+def go(version, sha256 = None, modules = True, tools = []):
+    """Go of the version given; with modules, the modules go.mod names; and
+    the tools, each a package@version, in /usr/local/bin."""
     sums = sha256 if sha256 != None else RELEASES.get(version)
     if sums == None:
         fail("go.star pins no hashes for Go %s: give them, go(%r, sha256 = {...}), from https://go.dev/dl/" % (version, version))
@@ -55,14 +89,22 @@ def go(version, sha256 = None, modules = True):
         # the proxy, and then the layer's, from the cache alone.
         # -modcacherw: Go makes a cache's directories read-only, and
         # neither the layer nor the cache could be removed.
-        env = "GOTOOLCHAIN=local GOFLAGS=-modcacherw "
+        env = "GOTOOLCHAIN=local GOFLAGS=-modcacherw GOSUMDB=%s " % SUMDB
         steps.append(sh(
             "[ ! -f go.mod ] || " + env +
-            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s go mod download" % SHARED,
+            "GOPROXY=https://proxy.golang.org GOMODCACHE=%s go mod download all" % SHARED,
         ))
         steps.append(sh(
             "[ ! -f go.mod ] || " + env +
-            "GOPROXY=file://%s/cache/download GOSUMDB=off GOMODCACHE=%s go mod download" % (SHARED, GOMODCACHE),
+            "GOPROXY=file://%s/cache/download GOMODCACHE=%s go mod download all" % (SHARED, GOMODCACHE),
+        ))
+    if tools:
+        steps.extend([sh(_tool(t)) for t in tools])
+        # The modules the tools took from the proxy, for the next build;
+        # then neither they nor the tools' build is the layer's.
+        steps.append(sh(
+            "mkdir -p %s/cache/download && cp -R %s/cache/download/. %s/cache/download/ && rm -rf %s %s" %
+            (SHARED, TOOLS_MODCACHE, SHARED, TOOLS_MODCACHE, TOOLS_BUILD),
         ))
     return layer(
         env = {
@@ -71,5 +113,5 @@ def go(version, sha256 = None, modules = True):
             "GOMODCACHE": GOMODCACHE,
         },
         build = steps,
-        build_net = ["proxy.golang.org"] if modules else [],
+        build_net = ["proxy.golang.org"] if modules or tools else [],
     )

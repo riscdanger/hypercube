@@ -398,9 +398,11 @@ cube(layers = [git(), go("1.27.5")])
 		"'mkdir -p /srv/apk && apk add --cache-dir /srv/apk --update-cache -- git'",
 		"https://dl.google.com/go/go1.27.5.linux-",
 		"'go version'",
-		// The modules, into the shared cache, and from it into the layer.
-		"GOPROXY=https://proxy.golang.org GOMODCACHE=/srv/gomod go mod download'",
-		"GOPROXY=file:///srv/gomod/cache/download GOSUMDB=off GOMODCACHE=/usr/local/gomod go mod download'",
+		// Every module of the graph, into the shared cache, and from it
+		// into the layer, each checked against go.sum, or else the
+		// checksum database, through the proxy.
+		"GOSUMDB=''sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'' GOPROXY=https://proxy.golang.org GOMODCACHE=/srv/gomod go mod download all'",
+		"GOSUMDB=''sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'' GOPROXY=file:///srv/gomod/cache/download GOMODCACHE=/usr/local/gomod go mod download all'",
 		"netallow tcp!proxy.golang.org!443",
 	} {
 		if !strings.Contains(build, want) {
@@ -457,6 +459,43 @@ cube(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), mod
 		}
 		if c, err := evalProjectCube([]byte(src), nil); err == nil {
 			t.Errorf("readonly = [%q] is taken, as %q", p, c.readonly)
+		}
+	}
+}
+
+// go()'s tools are installed with go install, from the shared cache and
+// else the proxy, each module checked against the checksum database; the
+// modules are kept in the cache, and neither they nor the build stay in
+// the layer. A tool is a package@version, one word of shell.
+func TestGoTools(t *testing.T) {
+	c, err := evalProjectCube([]byte(`
+load("go.star", "go")
+cube(layers = [go("1.27.5", modules = False, tools = ["example.com/cmd/a@v1.0.0", "example.com/b@latest"])])
+`), os.DirFS(modulesDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, _ := c.build.ToPlan()
+	const install = "'GOTOOLCHAIN=local GOFLAGS=-modcacherw CGO_ENABLED=0 GOBIN=/usr/local/bin GOMODCACHE=/tmp/gotools GOCACHE=/tmp/gotools-build " +
+		"GOPROXY=file:///srv/gomod/cache/download,https://proxy.golang.org GOSUMDB=''sum.golang.org https://proxy.golang.org/sumdb/sum.golang.org'' go install "
+	for _, want := range []string{
+		install + "example.com/cmd/a@v1.0.0' " + install + "example.com/b@latest' ",
+		"'mkdir -p /srv/gomod/cache/download && cp -R /tmp/gotools/cache/download/. /srv/gomod/cache/download/ && rm -rf /tmp/gotools /tmp/gotools-build'\n",
+		"netallow tcp!proxy.golang.org!443",
+	} {
+		if !strings.Contains(build, want) {
+			t.Errorf("the build's lines have no %q:\n%s", want, build)
+		}
+	}
+	if strings.Contains(build, "go mod download") {
+		t.Errorf("with modules = False, the build downloads the modules:\n%s", build)
+	}
+
+	for _, tool := range []string{"example.com/a", "example.com/a@v1; rm -rf /", "example.com/a@$(x)", "a b@v1"} {
+		src := `load("go.star", "go")
+cube(layers = [go("1.27.5", tools = [%q])])`
+		if _, err := evalProjectCube([]byte(fmt.Sprintf(src, tool)), os.DirFS(modulesDir)); err == nil {
+			t.Errorf("the tool %q is taken", tool)
 		}
 	}
 }
