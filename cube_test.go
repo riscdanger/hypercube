@@ -115,7 +115,7 @@ run /bin/sh -euc `; !strings.HasPrefix(build, want) {
 
 	// A cube that names no host has no network, not all of it.
 	machine, _, _ = cubed(t, `cube(run = ["sh"])`)
-	if !strings.Contains(machine, "\nnet none\n") || strings.Contains(machine, "netallow") {
+	if !strings.Contains(machine, "\nnet disable\n") || strings.Contains(machine, "netallow") {
 		t.Errorf("with no net, the machine's plan is:\n%s", machine)
 	}
 }

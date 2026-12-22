@@ -549,23 +549,39 @@ func TestPrint(t *testing.T) {
 			return ""
 		}
 		harness := cubeFile(m.name)
+		// Only a schematic that names a host has a netallow line of its
+		// own to print. A project may still add the machine's network.
+		hasNet := false
+		if p, err := m.plan(false); err != nil {
+			t.Fatal(err)
+		} else {
+			for _, l := range p.Lines() {
+				if l.From == harness && len(l.Words) > 0 && l.Words[0] == "netallow" {
+					hasNet = true
+					break
+				}
+			}
+		}
+		layersWants := []string{
+			"# " + added + "\ndir ",
+			"\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
+			"\n# " + modulesDir + "/go.star\nnetallow tcp!golang.org!443\n",
+			"\nenv GOTOOLCHAIN=local\n",
+			// Printed, the gateway is not yet: its port and token are a run's.
+			"\n# " + added + ", MANIFOLD\nnetallow tcp!127.0.0.1!0\n",
+			"\n# " + modulesDir + "/go.star, route goproxy\nenv GOPROXY=http://127.0.0.1:0/TOKEN/goproxy\n",
+			"\n# " + modulesDir + "/go.star, route gosumdb\nenv 'GOSUMDB=sum.golang.org http://127.0.0.1:0/TOKEN/gosumdb'\n",
+			"\n# " + added + ", git config\nenv 'GIT_AUTHOR_NAME=A Tester'\nenv 'GIT_COMMITTER_NAME=A Tester'\nenv GIT_AUTHOR_EMAIL=tester@example.com\n",
+			"\ndeny read ./" + dataDir + "/" + neighbor + "\n",
+		}
+		if hasNet {
+			layersWants = append(layersWants, "\n# "+harness+"\nnetallow ")
+		}
 		for show, wants := range map[printed][]string{
-			{}:                   {"deny read " + filepath.Join(m.dir, dataDir, neighbor) + "\n", "\nrun "},
-			{harnessBuild: true}: {"\nrun "},
-			{projectBuild: true}: {"\nrun ", filepath.Join(m.dir, dataDir, m.name, projectDir)},
-			{layers: true}: {
-				"# " + added + "\ndir ",
-				"\n# " + harness + "\nnetallow ",
-				"\ndir " + plans.Quote(m.kept(projectDir)+":#L:ro") + "\n",
-				"\n# " + modulesDir + "/go.star\nnetallow tcp!golang.org!443\n",
-				"\nenv GOTOOLCHAIN=local\n",
-				// Printed, the gateway is not yet: its port and token are a run's.
-				"\n# " + added + ", MANIFOLD\nnetallow tcp!127.0.0.1!0\n",
-				"\n# " + modulesDir + "/go.star, route goproxy\nenv GOPROXY=http://127.0.0.1:0/TOKEN/goproxy\n",
-				"\n# " + modulesDir + "/go.star, route gosumdb\nenv 'GOSUMDB=sum.golang.org http://127.0.0.1:0/TOKEN/gosumdb'\n",
-				"\n# " + added + ", git config\nenv 'GIT_AUTHOR_NAME=A Tester'\nenv 'GIT_COMMITTER_NAME=A Tester'\nenv GIT_AUTHOR_EMAIL=tester@example.com\n",
-				"\ndeny read ./" + dataDir + "/" + neighbor + "\n",
-			},
+			{}:                                 {"deny read " + filepath.Join(m.dir, dataDir, neighbor) + "\n", "\nrun "},
+			{harnessBuild: true}:               {"\nrun "},
+			{projectBuild: true}:               {"\nrun ", filepath.Join(m.dir, dataDir, m.name, projectDir)},
+			{layers: true}:                     layersWants,
 			{layers: true, harnessBuild: true}: {"# " + added + "\ndir ", "\n# " + harness + "\n"},
 			{layers: true, projectBuild: true}: {
 				"# " + added + "\ndir ",

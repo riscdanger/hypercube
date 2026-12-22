@@ -669,14 +669,15 @@ func reaches(parts []*spec) bool {
 	return slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 || len(s.routes) > 0 })
 }
 
-// network returns p with the machine's network: none, when no part names
-// a host or a route, and else the hosts alone, each from the first part to
-// name it, with what musl needs to look their names up. A route's line is
-// the gateway's port, which machine.routed adds when there is a gateway.
+// network returns p with the machine's network: disabled, when no part
+// names a host or a route, and else the hosts alone, each from the first
+// part to name it, with what musl needs to look their names up. A route's
+// line is the gateway's port, which machine.routed adds when there is a
+// gateway.
 func network(p plans.Builder, parts []*spec) plans.Builder {
 	if !reaches(parts) {
 		// Outbound with no netallow line is every host.
-		return p.Net("none")
+		return p.Net("disable")
 	}
 	// musl finds the machine's address families by connecting a UDP
 	// socket to port 65535 of each loopback, which sends nothing.
