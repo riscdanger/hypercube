@@ -6,15 +6,17 @@
 #
 # AGENTS.md, under Cubes, says what each word here does.
 
-load("domains.star", "CLAUDE")
-
 cube(
     run = ["claude"],
     memory = "4G",
 
     # Claude's API and sign-in. The machine reaches no other host, but
     # what a project's cube adds.
-    net = CLAUDE,
+    net = [
+        "api.anthropic.com",
+        "claude.ai",
+        "platform.claude.com",
+    ],
     env = {"DISABLE_AUTOUPDATER": "1"},
 
     # An API key stays on the host. With ANTHROPIC_API_KEY set there,

@@ -20,7 +20,7 @@
 # module against. It is the machine's for that run, in memory: after a
 # change to go.mod, build the layer again with -f.
 #
-# The machine reaches Go's hosts too, domains.star's GO: its site and its
+# The machine reaches Go's hosts too, GO_HOSTS: its site and its
 # documentation, and the proxy and the database by their own names. net
 # is other hosts in their place, and with [] go adds none.
 #
@@ -41,7 +41,15 @@
 # proxy, each module checked against the checksum database, and the
 # modules are kept in the cache. Its build is no part of the layer.
 
-load("domains.star", "GO")
+# Go's hosts: its site, its proxy, its checksum database, its
+# documentation, and goproxy.io, a proxy that is not Go's own.
+GO_HOSTS = [
+    "golang.org",
+    "proxy.golang.org",
+    "sum.golang.org",
+    "pkg.go.dev",
+    "goproxy.io",
+]
 
 RELEASES = {
     "1.27.5": {
@@ -92,7 +100,7 @@ def _tool(tool):
         "go install " + tool
     )
 
-def go(version, sha256 = None, modules = True, tools = [], net = GO):
+def go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS):
     """Go of the version given; with modules, the modules go.mod names; the
     tools, each a package@version, in /usr/local/bin; and net, the hosts
     the machine reaches."""

@@ -649,7 +649,7 @@ func must(s string, err error) string {
 // gives are its own, and a project that asks for none gets none.
 func TestGitIdentity(t *testing.T) {
 	dir := top(t, "x9", "run sh\n", "")
-	for _, name := range []string{"git.star", "go.star", "domains.star"} {
+	for _, name := range []string{"git.star", "go.star"} {
 		writeFile(t, filepath.Join(dir, modulesDir, name), repoFile(t, filepath.Join(modulesDir, name)), 0o644)
 	}
 	project := t.TempDir()

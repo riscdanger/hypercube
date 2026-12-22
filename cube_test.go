@@ -506,21 +506,29 @@ cube(layers = [git(name = "Bot", email = "bot@example.com")])
 	}
 }
 
-// domains.star's lists are hosts and patterns a cube's net takes, each of
-// them once.
-func TestDomains(t *testing.T) {
-	for _, list := range []string{"CLAUDE", "CODE_HOSTING", "DOCKER", "REGISTRIES", "GO"} {
-		c, err := evalProjectCube([]byte(`load("domains.star", "`+list+`")`+"\ncube(net = "+list+`, env = {"N": str(len(`+list+`))})`), os.DirFS(modulesDir))
-		if err != nil {
-			t.Errorf("%s: %v", list, err)
-			continue
-		}
-		machine, _ := c.machine.ToPlan()
-		if got := strings.Count(machine, "\nnetallow tcp!"); got == 0 || !strings.Contains(machine, fmt.Sprintf("\nenv N=%d\n", got)) {
-			t.Errorf("%s is %d hosts, and not as many names:\n%s", list, got, machine)
+// A module has the hosts of its kind, under a name of its own, and each
+// is a host or a pattern a cube's net takes, once.
+func TestModuleHosts(t *testing.T) {
+	for module, lists := range map[string][]string{
+		"git.star":    {"GIT_HOSTS"},
+		"go.star":     {"GO_HOSTS"},
+		"docker.star": {"DOCKER_HOSTS", "REGISTRY_HOSTS"},
+	} {
+		for _, list := range lists {
+			c, err := evalProjectCube([]byte(`load("`+module+`", "`+list+`")`+"\ncube(net = "+list+`, env = {"N": str(len(`+list+`))})`), os.DirFS(modulesDir))
+			if err != nil {
+				t.Errorf("%s's %s: %v", module, list, err)
+				continue
+			}
+			machine, _ := c.machine.ToPlan()
+			if got := strings.Count(machine, "\nnetallow tcp!"); got == 0 || !strings.Contains(machine, fmt.Sprintf("\nenv N=%d\n", got)) {
+				t.Errorf("%s's %s is %d hosts, and not as many names:\n%s", module, list, got, machine)
+			}
 		}
 	}
-	c, err := evalProjectCube([]byte(`load("domains.star", "DOCKER", "CODE_HOSTING")`+"\ncube(net = DOCKER + CODE_HOSTING)"), os.DirFS(modulesDir))
+	c, err := evalProjectCube([]byte(`load("docker.star", "DOCKER_HOSTS")
+load("git.star", "GIT_HOSTS")
+cube(net = DOCKER_HOSTS + GIT_HOSTS)`), os.DirFS(modulesDir))
 	if err != nil {
 		t.Fatal(err)
 	}

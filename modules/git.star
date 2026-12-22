@@ -13,14 +13,25 @@
 # GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and
 # GIT_COMMITTER_EMAIL.
 #
-# The machine reaches the hosts code is on, domains.star's CODE_HOSTING,
-# by HTTPS: to clone and to fetch what is public there. It has no key and
-# no token of the host's, so it pushes nowhere that asks for one. net is
-# other hosts in their place, and with [] git adds none.
+# The machine reaches the hosts code is on, GIT_HOSTS, by HTTPS: to clone
+# and to fetch what is public there. It has no key and no token of the
+# host's, so it pushes nowhere that asks for one. net is other hosts in
+# their place, and with [] git adds none.
 
-load("domains.star", "CODE_HOSTING")
+# Where code is hosted. A name is that host's HTTPS port, and
+# "*.example.com" every name under example.com, of one label or more.
+GIT_HOSTS = [
+    "github.com",
+    "*.github.com",
+    "*.githubusercontent.com",
+    "gitlab.com",
+    "*.gitlab.com",
+    "bitbucket.org",
+    "sourceforge.net",
+    "launchpad.net",
+]
 
-def git(name = None, email = None, net = CODE_HOSTING):
+def git(name = None, email = None, net = GIT_HOSTS):
     """git, committing as name and email, or else as the host's git user,
     and reaching net, the hosts code is on."""
     env = {}

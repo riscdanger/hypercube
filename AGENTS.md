@@ -108,12 +108,14 @@ The layers' lines go in order, and the call's own last, so its `env`, `run`, `me
 Each line is from the file that says it: `print -l` shows `modules/go.star` above Go's.
 `load` reads `modules/` alone, by a name with no path, and a module can load another.
 
-- `go.star`: `go(version, sha256 = None, modules = True, tools = [], net = GO)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture; every module of `go.mod`'s graph, which `go mod tidy` reads: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`, or Go's checksum database where it has none; and `tools`, each a `package@version`, installed in `/usr/local/bin` with `go install`, every module checked against the checksum database.
+- `go.star`: `go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture; every module of `go.mod`'s graph, which `go mod tidy` reads: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`, or Go's checksum database where it has none; and `tools`, each a `package@version`, installed in `/usr/local/bin` with `go install`, every module checked against the checksum database.
   A build works on a copy of `go.mod` and `go.sum`: Go writes `go.sum` the hashes it lacks, and the project is read-only there.
-  In the machine, a module the layer lacks comes through MANIFOLD, by the routes `goproxy` and `gosumdb`, checked against the database, and lasts that run. The machine reaches `net` too, Go's hosts.
-- `git.star`: `git(name = None, email = None, net = CODE_HOSTING)`, git, committing as the name and email given, or else as the host's git user, and reaching `net`, the hosts code is on, by HTTPS. The machine has no key or token for them.
-- `domains.star`: the hosts of a kind, as lists for a `net`: `CLAUDE`, Claude's API and sign-in; `CODE_HOSTING`, GitHub, GitLab, Bitbucket, SourceForge and Launchpad; `DOCKER`, Docker's registry; `REGISTRIES`, the other registries of containers; and `GO`, Go's.
-  `git()` and `go()` bring their own, and `net = []` to either brings none. No module brings `DOCKER` or `REGISTRIES`: `cube(net = DOCKER + REGISTRIES)`.
+  In the machine, a module the layer lacks comes through MANIFOLD, by the routes `goproxy` and `gosumdb`, checked against the database, and lasts that run. The machine reaches `net` too: `GO_HOSTS`, Go's site, proxy, checksum database and documentation.
+- `git.star`: `git(name = None, email = None, net = GIT_HOSTS)`, git, committing as the name and email given, or else as the host's git user, and reaching `net` by HTTPS: `GIT_HOSTS`, the hosts code is on, GitHub, GitLab, Bitbucket, SourceForge and Launchpad. The machine has no key or token for them.
+- `docker.star`: hosts alone, for a cube's `net`: `DOCKER_HOSTS`, Docker's registry, and `REGISTRY_HOSTS`, the other registries of containers. No module installs a program for them yet: `cube(net = DOCKER_HOSTS + REGISTRY_HOSTS)`.
+
+A module has its own hosts: a list by a name of its own, `GO_HOSTS` in `go.star`, which is the default of its function's `net`, so that `net = []` brings none and `net = GO_HOSTS + [...]` more.
+No file holds every module's: a module for another kind of work, `ruby.star`, brings what it reaches with it.
 
 ## Layout
 
@@ -174,7 +176,7 @@ If you are the agent a schematic runs, this is where you are.
 - What a build takes from a `cache(name)` is checked as it is taken, against a hash, a signature, or a lock file: another project's build can write the cache.
 - No secret goes in a plan file or a schematic. hypercube passes the variables a schematic's `credentials` name, for claude9 `CLAUDE_CODE_OAUTH_TOKEN`, from the host's environment as lines of the plan h9 reads from a pipe, never as a flag, and `print` leaves them out.
   A credential a route's header holds goes in no plan: MANIFOLD adds it on the host, as it does claude9's `ANTHROPIC_API_KEY`. Where a program takes the URL of its host, give it a route: a credential the machine holds is one it can send wherever its network reaches.
-- A host in a machine's `net` is one the machine can send what it reads to. Give a module the hosts of its kind, from `domains.star`, and a project the rest.
+- A host in a machine's `net` is one the machine can send what it reads to. Give a module the hosts of its kind, in the module, and a project the rest.
   Without one, use `/login` in the machine; the login is kept in the project's `.hypercube/claude9/home`, so it is that project's alone. `claude setup-token` makes a token for `CLAUDE_CODE_OAUTH_TOKEN`, which every project's machine gets.
 - h9 resolves a plan's relative paths from its working directory, and runs in the project. A schematic's plan names the two roots every project shares as `~/.hypercube/vm/alpine` and `~/.hypercube/vm/NAME/layer`, and hypercube puts in where they are. The plan that builds its layer runs in hypercube's directory.
 - In a plan, a word that starts with `#` starts a comment: quote it, as in `tmp '#L:up'`. `plans.Quote` does.
