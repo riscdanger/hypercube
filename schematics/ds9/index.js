@@ -5,7 +5,7 @@ import { resolveDaemon } from './lib/daemon.js'
 import { createTransport } from './lib/provider.js'
 
 /** Cordis plugin name. */
-export const name = 'exec-host-h9'
+export const name = 'ds9'
 
 /** Services used to register execution hosts and start the bridge. */
 export const inject = ['execHosts', 'subprocess']
@@ -24,6 +24,6 @@ export function apply(ctx, raw) {
     ctx.effect(() => ctx.execHosts.register({
       handle: ctx.execHosts.handle(host.handle),
       displayName: host.displayName,
-    }, transport), 'exec-host-h9.registration')
+    }, transport), 'ds9.registration')
   }
 }

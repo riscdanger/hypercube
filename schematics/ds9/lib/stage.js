@@ -17,11 +17,11 @@ export async function stageDaemon(project, schematic, daemon) {
     stats = await fs.stat(project)
   } catch (error) {
     if (error.code === 'ENOENT') {
-      throw new Error(`exec-host-h9: project ${project} does not exist`, { cause: error })
+      throw new Error(`ds9: project ${project} does not exist`, { cause: error })
     }
     throw error
   }
-  if (!stats.isDirectory()) throw new Error(`exec-host-h9: project ${project} is not a directory`)
+  if (!stats.isDirectory()) throw new Error(`ds9: project ${project} is not a directory`)
 
   const data = path.join(project, '.hypercube')
   let hasData = true

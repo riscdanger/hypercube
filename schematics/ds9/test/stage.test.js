@@ -7,7 +7,7 @@ import test from 'node:test'
 import { stageDaemon } from '../lib/stage.js'
 
 test('stages the daemon and creates the data ignore file', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'exec-host-h9-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ds9-'))
   try {
     const project = path.join(root, 'project')
     const source = path.join(root, 'daemon.js')
@@ -28,7 +28,7 @@ test('stages the daemon and creates the data ignore file', async () => {
 })
 
 test('keeps an existing data ignore file', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'exec-host-h9-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ds9-'))
   try {
     const project = path.join(root, 'project')
     const source = path.join(root, 'daemon.js')
@@ -43,7 +43,7 @@ test('keeps an existing data ignore file', async () => {
 })
 
 test('refuses a project that is not there', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'exec-host-h9-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ds9-'))
   try {
     const project = path.join(root, 'missing')
     const source = path.join(root, 'daemon.js')

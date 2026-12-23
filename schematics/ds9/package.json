@@ -1,5 +1,5 @@
 {
-  "name": "@autonaut/dsh-exec-host-h9",
+  "name": "@autonaut/ds9",
   "version": "0.1.0",
   "private": true,
   "description": "Runs a DSH Session's tools in an h9 machine through hypercube.",

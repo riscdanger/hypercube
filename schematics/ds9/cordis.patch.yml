@@ -1,11 +1,11 @@
 # h9 execution host: the registry, this provider, tool routing, and the
-# Session selector. Configure exec-host-h9 with the hypercube projects to
+# Session selector. Configure hypercube-ds9 with the hypercube projects to
 # register. Do not enable the shipped client-ui-exec-host bundle as well.
 - insert:
     - id: exec-host
       name: '@deepseek-ai/dsh-exec-host'
-    - id: exec-host-h9
-      name: '@autonaut/dsh-exec-host-h9'
+    - id: hypercube-ds9
+      name: '@autonaut/ds9'
       config: {}
     - id: tool-exec-host
       name: '@deepseek-ai/dsh-tool-exec-host'

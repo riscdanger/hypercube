@@ -20,7 +20,7 @@ export function expandHome(value) {
 
 function required(value, name) {
   if (typeof value !== 'string' || value.trim() === '') {
-    throw new TypeError(`exec-host-h9: ${name} must be a non-empty string`)
+    throw new TypeError(`ds9: ${name} must be a non-empty string`)
   }
   return value
 }
@@ -32,21 +32,21 @@ function optionalString(value, name) {
 function absolutePath(value, name) {
   const resolved = path.normalize(expandHome(required(value, name)))
   if (!path.isAbsolute(resolved)) {
-    throw new TypeError(`exec-host-h9: ${name} must be an absolute path`)
+    throw new TypeError(`ds9: ${name} must be an absolute path`)
   }
   return resolved
 }
 
 function object(value, name) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`exec-host-h9: ${name} must be an object`)
+    throw new TypeError(`ds9: ${name} must be an object`)
   }
   return value
 }
 
 function onlyFields(value, allowed, name) {
   for (const field of Object.keys(value)) {
-    if (!allowed.has(field)) throw new TypeError(`exec-host-h9: ${name} has unknown field ${field}`)
+    if (!allowed.has(field)) throw new TypeError(`ds9: ${name} has unknown field ${field}`)
   }
 }
 
@@ -56,7 +56,7 @@ function normalizeHost(raw, index) {
   onlyFields(value, hostFields, name)
   const schematic = optionalString(value.schematic, `${name}.schematic`) ?? 'ds9'
   if (!schematicName.test(schematic)) {
-    throw new TypeError(`exec-host-h9: ${name}.schematic must be a hypercube schematic name`)
+    throw new TypeError(`ds9: ${name}.schematic must be a hypercube schematic name`)
   }
   return {
     handle: required(value.handle, `${name}.handle`),
@@ -87,12 +87,12 @@ export function normalizeConfig(raw) {
   onlyFields(value, configFields, 'config')
   const hypercube = optionalString(value.hypercube, 'hypercube') ?? 'hypercube'
   const rawHosts = value.hosts === undefined ? [] : value.hosts
-  if (!Array.isArray(rawHosts)) throw new TypeError('exec-host-h9: hosts must be an array')
+  if (!Array.isArray(rawHosts)) throw new TypeError('ds9: hosts must be an array')
   const hosts = rawHosts.map(normalizeHost)
   const handles = new Set()
   for (const [index, host] of hosts.entries()) {
     if (handles.has(host.handle)) {
-      throw new TypeError(`exec-host-h9: hosts[${index}].handle duplicates ${host.handle}`)
+      throw new TypeError(`ds9: hosts[${index}].handle duplicates ${host.handle}`)
     }
     handles.add(host.handle)
   }

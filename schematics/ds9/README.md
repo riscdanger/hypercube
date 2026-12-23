@@ -26,7 +26,7 @@ Add this row to the profile's `cordis.patch.yml` under `$DSH_HOME/profiles/<prof
 Replace the paths and project with the ones to expose.
 
 ```yaml
-- id: exec-host-h9
+- id: hypercube-ds9
   config:
     hypercube: ~/.hypercube/bin/hypercube
     hypercubeDir: ~/src/hypercube

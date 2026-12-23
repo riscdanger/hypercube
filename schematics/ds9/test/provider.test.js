@@ -49,7 +49,7 @@ function fakeContext(done = new Promise(() => {})) {
 }
 
 test('registers a host and opens its h9 channel', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'exec-host-h9-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ds9-'))
   try {
     const project = path.join(root, 'project')
     const daemon = path.join(root, 'daemon.js')
@@ -95,7 +95,7 @@ test('registers a host and opens its h9 channel', async () => {
 })
 
 test('reports an exited bridge with its diagnostic', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'exec-host-h9-'))
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ds9-'))
   try {
     const project = path.join(root, 'project')
     const daemon = path.join(root, 'daemon.js')

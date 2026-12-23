@@ -32,7 +32,7 @@ export function createTransport(ctx, config, host, daemon) {
       } catch (error) {
         context.signal.throwIfAborted()
         throw new Error(
-          `exec-host-h9: cannot find the hypercube executable ${JSON.stringify(config.hypercube)}. `
+          `ds9: cannot find the hypercube executable ${JSON.stringify(config.hypercube)}. `
           + 'Set it in the bundle row or put it on PATH.',
           { cause: error },
         )
@@ -48,7 +48,7 @@ export function createTransport(ctx, config, host, daemon) {
       })
       if (child.stdin === undefined || child.stdout === undefined) {
         child.terminate()
-        throw new Error('exec-host-h9: the subprocess provider dropped a piped stream')
+        throw new Error('ds9: the subprocess provider dropped a piped stream')
       }
 
       const diagnostic = () => child.collected.stderr?.readFrom(0).text.trim() ?? ''

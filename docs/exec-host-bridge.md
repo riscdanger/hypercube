@@ -19,7 +19,7 @@ The h9 machine sees tool code and tool arguments, its filesystem, and the plan's
 
 ```
 DSH host
-  exec-host-h9 provider
+  ds9 provider
     spawns: hypercube run ds9
       h9 machine
         node /root/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
@@ -124,7 +124,7 @@ The registry already handles authentication, feature negotiation, tool-function 
 The bundle patch inserts these rows, in order:
 
 - `@deepseek-ai/dsh-exec-host` as `exec-host`;
-- the new bundle package as `exec-host-h9`;
+- the new bundle package `@autonaut/ds9` as `hypercube-ds9`;
 - `@deepseek-ai/dsh-tool-exec-host` as `tool-exec-host`;
 - `@deepseek-ai/dsh-client-ui-exec-host` as `client-ui-exec-host`.
 
@@ -214,7 +214,7 @@ Factor argument construction and daemon staging into small tested functions.
 Install it into a test DSH profile and confirm the three things the docs ask for:
 
 - the bundle appears with its title, description, and icon;
-- the `exec-host-h9` row activates;
+- the `hypercube-ds9` row activates;
 - the new Session option lists the configured host.
 
 ### Chunk 4: End-to-end

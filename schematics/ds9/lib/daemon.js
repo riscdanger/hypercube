@@ -26,7 +26,7 @@ export function resolveDaemon(config, env = process.env) {
     cause ??= error
   }
   throw new Error(
-    'exec-host-h9: cannot find @deepseek-ai/dsh-exec-host/daemon.js. '
+    'ds9: cannot find @deepseek-ai/dsh-exec-host/daemon.js. '
     + 'Set the bundle row\'s daemon path, or run DSH with DSH_INSTALL_DIR set.',
     { cause },
   )
