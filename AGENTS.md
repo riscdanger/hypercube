@@ -125,14 +125,15 @@ With both, Claude Code sends the key, and the key's route is the one it is told.
 
 ## Modules
 
-`git`, `go`, and `forgejo` are standard: every schematic and project file has their exports without a load, so it calls `git()`, `go(...)`, or `forgejo(...)` directly.
-Any other module is a Starlark file of `modules/` loaded by name: `load("docker.star", "DOCKER_HOSTS")`.
+`git`, `go`, and `forgejo` are standard: they are compiled into hypercube, and every schematic and project file has their exports without a load, so it calls `git()`, `go(...)`, or `forgejo(...)` directly.
+The other modules of `modules/` are compiled in too; any not compiled in is read from `modules/` at run time. A file loads a module by name: `load("docker.star", "DOCKER_HOSTS")`.
+Changing a compiled-in module takes a rebuild.
 It has what a file has but `hyper9`, and `layer(...)`, which takes what `hyper9` does, every argument optional, but `credentials`.
 A module's function returns a `layer` for `hyper9(layers = [...])`: `hyper9(layers = [git(), go("1.27.5")])`.
 It can also return a route for `hyper9(routes = [...])`, as `forgejo.star` does.
 The layers' lines go in order, and the call's own last, so its `env`, `run`, `memory` and `plan` replace theirs; hosts and steps add up.
 Each line is from the file that says it: `print -l` shows `modules/go.star` above Go's.
-`load` reads `modules/` alone, by a name with no path, and a module can load another.
+`load` takes a module by its name with no path: a compiled-in one first, then one from `modules/`. A module can load another.
 
 - `go.star`: `go(version, sha256 = None, modules = True, tools = [], net = GO_HOSTS)`, Go from its archive, by the hashes `RELEASES` pins or those given by architecture; every module of `go.mod`'s graph, which `go mod tidy` reads: into `cache("gomod")` from Go's proxy, and into the layer from there, which Go checks against `go.sum`, or Go's checksum database where it has none; and `tools`, each a `package@version`, installed in `/usr/local/bin` with `go install`, every module checked against the checksum database.
   A build works on a copy of `go.mod` and `go.sum`: Go writes `go.sum` the hashes it lacks, and the project is read-only there.
@@ -162,7 +163,7 @@ No file holds every module's: a module for another kind of work, `ruby.star`, br
 - `machine.go`: how a machine's plan is put together, how MANIFOLD is started for its routes, and how h9 is started on it.
 - `secrets.go`: the secrets a route swaps in: how gopass is asked whether it keeps one, and for it, and `login`, which has it keep one.
 - `build.go`, `untar.go`: the Linux roots, built in `~/.hypercube/vm/`.
-- `modules/`: the modules a file loads.
+- `modules/`: the Starlark modules compiled into hypercube; a module not compiled in is read from here at run time.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
 - `~/.hypercube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well. `tools`, the layer `cubetool` is in. `~/.hypercube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.hypercube/bin/` holds the program `bin/cube` builds.
 - `.hypercube/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/root`; `project`, the project's layer; and `project.built`, what that layer was built from.

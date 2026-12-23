@@ -442,16 +442,14 @@ func evalStarlark(file string, src []byte, modules fs.FS, allows allowed, plan f
 	caches := map[string]bool{}
 	thread.SetLocal(cachesLocal, caches)
 	globals := predeclared()
-	if modules != nil {
-		for _, name := range preloadedModules {
-			names, err := load(thread, name)
-			if err != nil {
-				return nil, err
-			}
-			for n, v := range names {
-				if _, ok := globals[n]; !ok {
-					globals[n] = v
-				}
+	for _, name := range preloadedModules {
+		names, err := load(thread, name)
+		if err != nil {
+			return nil, err
+		}
+		for n, v := range names {
+			if _, ok := globals[n]; !ok {
+				globals[n] = v
 			}
 		}
 	}
@@ -498,10 +496,10 @@ func loader(modules fs.FS) func(*starlark.Thread, string) (starlark.StringDict, 
 			}
 			return r.globals, r.err
 		}
-		if modules == nil {
-			return nil, fmt.Errorf("no %s/ to load %s from", modulesDir, module)
+		src, err := fs.ReadFile(builtinModules, path.Join(modulesDir, module))
+		if errors.Is(err, fs.ErrNotExist) && modules != nil {
+			src, err = fs.ReadFile(modules, module)
 		}
-		src, err := fs.ReadFile(modules, module)
 		if err != nil {
 			return nil, fmt.Errorf("no module %s in %s/", module, modulesDir)
 		}

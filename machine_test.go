@@ -25,7 +25,6 @@ func top(t *testing.T, name, plan, credentials string) string {
 	if credentials != "" {
 		writeFile(t, filepath.Join(dir, schematicsDir, name, credentialsFile), credentials, 0o644)
 	}
-	withStdDir(t, dir)
 	return dir
 }
 
@@ -99,7 +98,7 @@ deny read ./HYPER9.star
 deny read ./AGENTS.plan
 deny read ./build.plan
 allow read ./schematics
-allow read ./modules
+deny read ./modules
 
 # hypercube
 deny read ./.hypercube/other9
@@ -539,7 +538,6 @@ func TestRoutes(t *testing.T) {
         route("docs", "https://docs.example.com", env = {"DOCS": "{url}"}),
     ],
 )`, 0o644)
-	withStdDir(t, dir)
 	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -623,7 +621,6 @@ func TestBuildRoutes(t *testing.T) {
         route("machine", "https://machine.example.com", env = {"MACHINE": "{url}"}),
     ],
 )`, 0o644)
-	withStdDir(t, dir)
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -747,7 +744,6 @@ func TestGuarded(t *testing.T) {
 	dir := filepath.Join(project, "tools", "hyper cube")
 	writeFile(t, filepath.Join(dir, schematicsDir, "x9", planFile), "run sh\n", 0o644)
 	writeFile(t, filepath.Join(dir, modulesDir, "docs.star"), `def docs(): return layer(readonly = ["docs"])`, 0o644)
-	withStdDir(t, dir)
 	writeFile(t, filepath.Join(project, projectCubeFile), `load("docs.star", "docs")
 hyper9(layers = [docs()], readonly = ["keys", "docs"])`, 0o644)
 	writeFile(t, filepath.Join(project, "docs", "README"), "", 0o644)

@@ -83,7 +83,6 @@ func secretive(t *testing.T, routes string) (m *machine, host map[string]string)
 	}
 	writeFile(t, filepath.Join(dir, cubeFile("x9")), "hyper9(\n    run = [\"sh\"],\n    credentials = [\"API_TOKEN\", \"OTHER\"],\n    routes = ["+routes+"],\n)", 0o644)
 	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
-	withStdDir(t, dir)
 	host = map[string]string{"USER": "tester"}
 	return &machine{h9: "h9", top: dir, data: filepath.Join(dir, dataDir), dir: dir, name: "x9",
 		env: func(name string) string { return host[name] }, stderr: &bytes.Buffer{}}, host
