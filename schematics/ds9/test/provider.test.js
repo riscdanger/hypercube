@@ -73,7 +73,7 @@ test('registers a host and opens its h9 channel', async () => {
     assert.deepEqual(spec.argv, [
       `resolved:${path.join(os.homedir(), 'bin/hypercube')}`,
       'run',
-      'dshhost',
+      'ds9',
     ])
     assert.equal(spec.cwd, project)
     assert.deepEqual(spec.env, {
@@ -86,7 +86,7 @@ test('registers a host and opens its h9 channel', async () => {
     assert.equal(channel.input, child.stdout)
     assert.equal(channel.output, child.stdin)
     assert.equal(channel.security.kind, 'authenticated-transport')
-    assert.equal(await readFile(path.join(project, '.hypercube', 'dshhost', 'home', 'dsh-daemon.js'), 'utf8'), '// daemon\n')
+    assert.equal(await readFile(path.join(project, '.hypercube', 'ds9', 'home', 'dsh-daemon.js'), 'utf8'), '// daemon\n')
     channel.close()
     assert.equal(fake.terminated(), 1)
   } finally {

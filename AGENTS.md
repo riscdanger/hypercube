@@ -29,7 +29,7 @@ Package `manifold` is MANIFOLD, the gateway on the host that a machine reaches t
 - `bin/cube print claude9` prints the machine's plan with every default spelled out, and what h9 builds from it. `--edit` prints it as `run --edit` starts it.
   `-l` prints its lines as h9 gets them, each run of them under the file it is from.
   `-b` prints the plan that builds the schematic's layer instead, and `-p` the plan that builds the project's layer.
-- `bin/cube login claude9 claude` keeps Claude's subscription token on the host, which `claude setup-token` prints; `bin/cube login claude9 forge` keeps the Forgejo token for private projects.
+- `bin/cube login claude9 claude` keeps Claude's subscription token on the host, which `claude setup-token` prints
   It asks for the secret, shows none of it, and writes it to gopass as `manifold/claude/USER`, with the URL it is for.
   Every project's claude9 then has a token in its place, `manifold:claude:USER`, and needs no login of its own: see MANIFOLD.
   USER is `$MANIFOLD_USER`, else `$USER`.

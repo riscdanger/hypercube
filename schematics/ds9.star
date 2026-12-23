@@ -1,12 +1,12 @@
-# dshhost: the h9 machine DSH's execution-host daemon runs in.
+# ds9: the h9 machine DSH's execution-host daemon runs in.
 #
 # DSH itself stays on the host. This machine runs only the daemon its tools
 # use. The DSH bundle stages the matching daemon at /root, this project's
-# .hypercube/dshhost/home, and starts the machine through hypercube.
+# .hypercube/ds9/home, and starts the machine through hypercube.
 #
-#   bin/cube build dshhost
-#   bin/cube print -l dshhost
-#   bin/cube login dshhost forge   keep the Forgejo token on the host
+#   bin/cube build ds9
+#   bin/cube print -l ds9
+#   bin/cube login ds9 forge   keep the Forgejo token on the host
 #
 # The machine has no network of its own beyond its forge route, which adds
 # quorum.dev for Go's module metadata. A project's cube adds further hosts.

@@ -403,11 +403,8 @@ func TestClaude9Login(t *testing.T) {
 		t.Errorf("with no login kept, the plan is:\n%s", got)
 	}
 
-	if err := m.login(""); err == nil || !strings.Contains(err.Error(), "claude, forge") {
-		t.Errorf("with two secrets, login without one: %v", err)
-	}
 	m.stdin = strings.NewReader("sk-ant-oat01-the-kept-one\n")
-	if err := m.login("claude"); err != nil {
+	if err := m.login(""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(store, "manifold/claude/tester")); string(got) != "sk-ant-oat01-the-kept-one\nurl: https://api.anthropic.com\n" {

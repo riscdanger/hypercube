@@ -31,7 +31,7 @@ test('normalizes a host and expands home paths', () => {
     handle: 'h9-test',
     displayName: 'h9 test',
     project: path.join(os.homedir(), 'work'),
-    schematic: 'dshhost',
+    schematic: 'ds9',
   }])
 })
 

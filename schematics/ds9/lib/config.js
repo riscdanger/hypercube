@@ -54,7 +54,7 @@ function normalizeHost(raw, index) {
   const name = `hosts[${index}]`
   const value = object(raw, name)
   onlyFields(value, hostFields, name)
-  const schematic = optionalString(value.schematic, `${name}.schematic`) ?? 'dshhost'
+  const schematic = optionalString(value.schematic, `${name}.schematic`) ?? 'ds9'
   if (!schematicName.test(schematic)) {
     throw new TypeError(`exec-host-h9: ${name}.schematic must be a hypercube schematic name`)
   }

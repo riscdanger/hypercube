@@ -7,14 +7,14 @@ The model, Session log, approvals, and credentials stay on the host, and the mac
 
 - DSH 0.3.0-rc.4, or a version the bundle's `engines.dsh` range accepts.
 - A built `hypercube` executable and h9.
-- The `dshhost` machine built for the project: `hypercube build dshhost` in the project, or `bin/cube build dshhost` from the hypercube repository.
+- The `ds9` machine built for the project: `hypercube build ds9` in the project, or `bin/cube build ds9` from the hypercube repository.
 
 ## Install
 
 Install this directory as a local plugin through **Plugins** > **Add plugin**, or for a CLI profile:
 
 ```sh
-dsh plugin --profile <profile> add file:/absolute/path/to/hypercube/dsh/exec-host-h9
+dsh plugin --profile <profile> add file:/absolute/path/to/hypercube/schematics/ds9
 ```
 
 The bundle inserts the execution-host registry, its own provider, tool routing, and the Session selector.
@@ -35,7 +35,7 @@ Replace the paths and project with the ones to expose.
       - handle: h9-autonaut
         displayName: h9 autonaut
         project: ~/src/autonaut
-        schematic: dshhost
+        schematic: ds9
 ```
 
 Fields:
@@ -44,7 +44,7 @@ Fields:
 - `hypercubeDir`: optional; sets `HYPERCUBE`, which finds the schematics when the executable is not a link into the repository.
 - `h9`: optional; sets `H9`. Without it, hypercube uses `$H9` or `h9` on `PATH`.
 - `daemon`: optional; the host path to `@deepseek-ai/dsh-exec-host/lib/daemon.js`. Without it, the provider resolves the daemon from `DSH_INSTALL_DIR` or its own package resolution.
-- `hosts`: one entry per project. Each has a stable `handle`, a `displayName`, an absolute `project`, and an optional `schematic` that defaults to `dshhost`.
+- `hosts`: one entry per project. Each has a stable `handle`, a `displayName`, an absolute `project`, and an optional `schematic` that defaults to `ds9`.
 - Leading `~` in paths is expanded.
 
 ## Use
@@ -69,7 +69,7 @@ Start with a full-access Session permission and let the h9 plan be the boundary,
 Before each channel opens, the provider writes the matching `dsh-daemon.js` into:
 
 ```
-<project>/.hypercube/dshhost/home/dsh-daemon.js
+<project>/.hypercube/ds9/home/dsh-daemon.js
 ```
 
 That directory is the machine's `/root`.
