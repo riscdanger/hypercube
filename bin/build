@@ -1,10 +1,21 @@
 #!/bin/bash
 #
-# $ build hypercube [ dist/hypercube ] # default path, gitignored
-# $ build hypercube ~/.hypercube/bin/hypercube  # to link to: no machine reaches it
+# Builds a command of this repository.
+#
+# $ build hypercube              # next to h9: beside $H9, else beside h9 on $PATH
+# $ build hypercube PATH         # at PATH
 
 cmd=$1
-out=${2:-dist/$1}
-shift; shift
-mkdir -p "$(dirname "$out")"
+shift
+if [ $# -gt 0 ]; then
+  out=$1
+  shift
+else
+  h9=$(command -v "${H9:-h9}") || {
+    echo "no h9: set \$H9 or put h9 on \$PATH, or name the output: bin/build $cmd PATH" >&2
+    exit 1
+  }
+  out=$(dirname "$h9")/$cmd
+fi
+mkdir -p "$(dirname "$out")" || exit 1
 go build -o "$out" "$@" "./cmd/$cmd" && echo "wrote $out"

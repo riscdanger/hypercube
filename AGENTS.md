@@ -36,9 +36,9 @@ Package `manifold` is MANIFOLD, the gateway on the host that a machine reaches t
   A schematic with more than one secret needs the secret's name after its own.
 - `bin/cube` is hypercube, built when its sources have changed.
   It works from any directory, builds the program as `~/.hypercube/bin/hypercube`, and exits with the machine's own status.
-- `bin/build hypercube` builds the program as `dist/hypercube`.
+- `bin/build hypercube` builds the program next to h9: beside `$H9`, else beside h9 on `$PATH`. `bin/build hypercube PATH` builds it at PATH.
 - In another directory, the program is the same commands for that directory: `hypercube run claude9`.
-  Build the one you link to with `bin/build hypercube ~/.hypercube/bin/hypercube`: a machine can write the whole project, `dist/` and `.hypercube/` too, and reaches nothing of `~/.hypercube`.
+  Build the one you link to with `bin/build hypercube ~/.hypercube/bin/hypercube`: a machine can write the whole project, `.hypercube/` among it, and reaches nothing of `~/.hypercube`.
   Under a schematic's name, as a link to it named `claude9` is, it is `run` for that schematic: `claude9`, `claude9 sh`, and `claude9 --edit` when `--edit` is the first argument.
   It finds hypercube's directory by `$HYPERCUBE`, else by its own file, links followed.
 - `bin/test` formats with `bin/fmt`, then runs `bin/cibuild`: staticcheck, every test, and vet.

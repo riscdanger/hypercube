@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "autonaut.hypercube",
+	"version": "0.1.0",
+	"title": "Hypercube machines",
+	"description": "Machines whose agents' tools run in an h9 sandbox machine that hypercube builds from a schematic."
+}
