@@ -499,6 +499,45 @@ echo PORT=$PORT`)
 	}
 }
 
+// deny_read hides a project path from the machine.
+func TestPlanDenyRead(t *testing.T) {
+	t.Parallel()
+	m := scratch(t, "deny9")
+	writeFile(t, filepath.Join(m.top, cubeFile("deny9")), `hyper9(run = ["sh"])`, 0o644)
+	writeFile(t, filepath.Join(m.dir, projectCubeFile), `hyper9(deny_read = ["file.txt"])`, 0o644)
+	m.projectEvaluated = nil
+	out := guest(t, m, "sh", "-c", `if cat file.txt >/dev/null 2>&1; then echo read; else echo denied; fi`)
+	if out != "denied\n" {
+		t.Errorf("a denied file was read, or the shell failed:\n%s", out)
+	}
+}
+
+// listen lets the machine bind a host port without a port value or PORT.
+func TestPlanListen(t *testing.T) {
+	t.Parallel()
+	host, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("the host can't listen: %v", err)
+	}
+	port := host.Addr().(*net.TCPAddr).Port
+	if err := host.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	m := scratch(t, "listen9")
+	writeFile(t, filepath.Join(m.top, cubeFile("listen9")), `hyper9(run = ["sh"])`, 0o644)
+	writeFile(t, filepath.Join(m.dir, projectCubeFile), `hyper9(listen = True)`, 0o644)
+	m.projectEvaluated = nil
+	out := guest(t, m, "sh", "-c", fmt.Sprintf(`nc -l -p %d >/dev/null 2>&1 &
+p=$!
+sleep 1
+if kill -0 $p 2>/dev/null; then echo listening; kill $p; else echo refused; fi
+`, port))
+	if !strings.Contains(out, "listening") {
+		t.Errorf("the machine with listen can't listen on %d:\n%s", port, out)
+	}
+}
+
 // A build plan's machine: its writes to the root land in the schematic's
 // layer and leave the base as it was, and of the host it reaches
 // schematics/, read-only, and the cache, and no more.

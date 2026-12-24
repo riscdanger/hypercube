@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.starlark.net/starlark"
@@ -677,6 +678,11 @@ type spec struct {
 	hosts       []string    // net, as patterns
 	env         [][2]string // in the order the dict has them
 	memory      string      // "" when not given
+	pids        int         // 0 when not given
+	cpus        int         // 0 when not given
+	listen      bool        // listen: whether the machine may listen
+	listenSet   bool        // listen was given, so false can replace true
+	denyRead    []string    // deny_read: paths of the project, relative
 	credentials []string    // the host's variables' names
 	extra       string      // plan, its lines
 	steps       []step      // build
@@ -689,28 +695,53 @@ type spec struct {
 }
 
 // parseSpec reads a call of hyper9() or layer() in file: run, net, env,
-// memory, credentials, plan, build, build_net, git_identity, readonly,
-// routes, layers, mounts and port.
+// memory, pids, cpus, listen, credentials, deny_read, plan, build,
+// build_net, git_identity, readonly, routes, layers, mounts and port.
 // It returns the call's parts: each of its layers', in order, and then its
 // own.
 func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, allows allowed) ([]*spec, error) {
 	var run, net, credentials, build, buildNet, ro, routes, layers *starlark.List
-	var mounts *starlark.List
+	var mounts, deny *starlark.List
 	var env *starlark.Dict
 	var memory, extra string
+	var pids, cpus, listenValue starlark.Value
 	var gitIdentity bool
 	var portValue starlark.Value
 	if len(args) > 0 {
 		return nil, fmt.Errorf("%s: takes arguments by name only", fn)
 	}
 	if err := starlark.UnpackArgs(fn, args, kwargs, "run?", &run, "net?", &net, "env?", &env, "memory?", &memory,
+		"pids?", &pids, "cpus?", &cpus, "listen?", &listenValue,
 		"credentials?", &credentials, "plan?", &extra, "build?", &build, "build_net?", &buildNet,
 		"git_identity?", &gitIdentity, "readonly?", &ro, "routes?", &routes, "layers?", &layers,
-		"mounts?", &mounts, "port?", &portValue); err != nil {
+		"mounts?", &mounts, "deny_read?", &deny, "port?", &portValue); err != nil {
 		return nil, err
 	}
 	s := &spec{from: file, memory: memory, extra: extra, gitIdentity: gitIdentity}
 	var err error
+	if pids != nil {
+		if err := starlark.AsInt(pids, &s.pids); err != nil {
+			return nil, fmt.Errorf("%s: pids: %v", fn, err)
+		}
+		if s.pids < 0 {
+			return nil, fmt.Errorf("%s: pids: %d is negative", fn, s.pids)
+		}
+	}
+	if cpus != nil {
+		if err := starlark.AsInt(cpus, &s.cpus); err != nil {
+			return nil, fmt.Errorf("%s: cpus: %v", fn, err)
+		}
+		if s.cpus < 0 {
+			return nil, fmt.Errorf("%s: cpus: %d is negative", fn, s.cpus)
+		}
+	}
+	if listenValue != nil {
+		b, ok := listenValue.(starlark.Bool)
+		if !ok {
+			return nil, fmt.Errorf("%s: listen: %s is not a bool, such as True or False", fn, listenValue.Type())
+		}
+		s.listen, s.listenSet = bool(b), true
+	}
 	if portValue != nil {
 		if err := starlark.AsInt(portValue, &s.port); err != nil {
 			return nil, fmt.Errorf("%s: port: %v", fn, err)
@@ -741,6 +772,19 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 			return nil, fmt.Errorf("%s: readonly: %w", fn, err)
 		}
 		s.readonly = append(s.readonly, clean)
+	}
+	if deny != nil {
+		paths, err := stringList("deny_read", deny)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range paths {
+			clean, err := denyReadPath(p)
+			if err != nil {
+				return nil, fmt.Errorf("%s: deny_read: %w", fn, err)
+			}
+			s.denyRead = append(s.denyRead, clean)
+		}
 	}
 	if s.credentials, err = stringList("credentials", credentials); err != nil {
 		return nil, err
@@ -833,26 +877,61 @@ func readonlyPath(p string) (string, error) {
 	return clean, nil
 }
 
+// denyReadPath returns p, a path of the project, cleaned: one within it.
+// Unlike a readonly path, it may name what hypercube already hides.
+func denyReadPath(p string) (string, error) {
+	clean := path.Clean(p)
+	switch {
+	case p == "" || strings.ContainsAny(p, "\x00\r\n"):
+		return "", fmt.Errorf("%q is no path", p)
+	case path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../"):
+		return "", fmt.Errorf("%q is no path within the project", p)
+	}
+	return clean, nil
+}
+
 // reaches reports whether a part names a host or a route: whether the
 // machine has a network.
 func reaches(parts []*spec) bool {
-	return slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 || len(s.routes) > 0 })
+	return slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 || len(s.routes) > 0 }) || listenOf(parts)
+}
+
+// listenOf returns the last explicit listen among the parts.
+func listenOf(parts []*spec) bool {
+	listen := false
+	for _, s := range parts {
+		if s.listenSet {
+			listen = s.listen
+		}
+	}
+	return listen
 }
 
 // network returns p with the machine's network: disabled, when no part
-// names a host or a route, and else the hosts alone, each from the first
-// part to name it, with what musl needs to look their names up. A route's
-// line is the gateway's port, which machine.routed adds when there is a
-// gateway.
+// names a host or a route and no part asks to listen, and else the hosts
+// alone, each from the first part to name it, with what musl needs to
+// look their names up. A route's line is the gateway's port, which
+// machine.routed adds when there is a gateway. An explicit listen enables
+// listeners, and with no netallow line it reaches every host.
 func network(p plans.Builder, parts []*spec) plans.Builder {
-	if !reaches(parts) {
+	listen := listenOf(parts)
+	reachesHost := slices.ContainsFunc(parts, func(s *spec) bool { return len(s.hosts) > 0 || len(s.routes) > 0 })
+	if !reachesHost && !listen {
 		// Outbound with no netallow line is every host.
 		return p.Net("disable")
+	}
+	mode := "outbound"
+	if listen {
+		mode = "enable"
+	}
+	p = p.Net(mode)
+	if !reachesHost {
+		return p
 	}
 	// musl finds the machine's address families by connecting a UDP
 	// socket to port 65535 of each loopback, which sends nothing.
 	// Refused, a name's lookup fails.
-	p = p.Net("outbound").NetAllow("udp!127.0.0.1!65535", "udp!::1!65535")
+	p = p.NetAllow("udp!127.0.0.1!65535", "udp!::1!65535")
 	seen := map[string]bool{}
 	for _, s := range parts {
 		for _, h := range s.hosts {
@@ -874,8 +953,17 @@ func machineLines(p plans.Builder, parts []*spec) (plans.Builder, error) {
 		if s.memory != "" {
 			p = p.Memory(s.memory)
 		}
+		if s.pids > 0 {
+			p = p.Line("pids", strconv.Itoa(s.pids))
+		}
+		if s.cpus > 0 {
+			p = p.Line("cpus", strconv.Itoa(s.cpus))
+		}
 		for _, kv := range s.env {
 			p = p.Env(kv[0], kv[1])
+		}
+		for _, d := range s.denyRead {
+			p = p.DenyRead("./" + d)
 		}
 		if len(s.run) > 0 {
 			p = p.Run(s.run...)
