@@ -72,7 +72,7 @@ Before each channel opens, the provider writes the matching `dsh-daemon.js` into
 <project>/.hypercube/ds9/home/dsh-daemon.js
 ```
 
-That directory is the machine's `/home/op`.
+That directory is the machine's `/home/cube`.
 If `<project>/.hypercube` did not exist, the provider creates it with the same `*` `.gitignore` hypercube creates.
 
 ## Limits

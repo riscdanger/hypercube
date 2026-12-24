@@ -928,13 +928,13 @@ func TestBareProject(t *testing.T) {
 const claudeAPI = "api.anthropic.com"
 
 // claude9's plan runs the claude of its layer, in the repository, with
-// /home/op as its home, and reaches Claude's API.
+// /home/cube as its home, and reaches Claude's API.
 func TestClaude9(t *testing.T) {
 	t.Parallel()
 	m := scratch(t, "claude9")
 	writeFile(t, filepath.Join(m.shared(m.name, layerDir), "usr", "bin", "claude"),
 		"#!/bin/sh\necho \"claude in $PWD, home $HOME, updates off $DISABLE_AUTOUPDATER\"\n", 0o755)
-	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /home/op, updates off 1\n"; got != want {
+	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /home/cube, updates off 1\n"; got != want {
 		t.Errorf("the plan's run line printed %q, not %q", got, want)
 	}
 	sh := func(script string) string { return guest(t, m, "sh", "-c", script) }
@@ -958,6 +958,72 @@ func TestClaude9(t *testing.T) {
 		{true, "nc -z -w 10 " + claudeAPI + " 443"},
 		{false, "nc -z -w 10 " + claudeAPI + " 80"},
 	})
+}
+
+// A machine starts at the project under /home/cube, mounts the subprojects
+// there too, and leaves a host path outside the home at its own path
+// read-only.
+func TestHostPaths(t *testing.T) {
+	t.Parallel()
+	m := scratch(t, "claude9")
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, sub, work := filepath.Join(home, "proj"), filepath.Join(home, "sub"), filepath.Join(home, "work")
+	writeFile(t, filepath.Join(project, projectCubeFile), fmt.Sprintf(`hyper9(
+    mounts = [
+        mount("~/sub"),
+        mount("~/work", write = True),
+        mount(%q, write = True),
+    ],
+)
+`, outside), 0o644)
+	for _, dir := range []string{sub, work, outside} {
+		writeFile(t, filepath.Join(dir, "file.txt"), filepath.Base(dir)+"\n", 0o644)
+	}
+	writeFile(t, filepath.Join(m.shared(m.name, layerDir), "usr", "bin", "claude"),
+		"#!/bin/sh\necho \"$PWD\"\necho \"$HOME\"\n", 0o755)
+	m.dir, m.hostHome, m.projectEvaluated = project, home, nil
+	if err := m.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := guest(t, m), "/home/cube/proj\n/home/cube\n"; got != want {
+		t.Errorf("the plan's run line printed %q, not %q", got, want)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	sh := func(script string) string { return guest(t, m, "sh", "-c", script) }
+	if got, want := sh(`test "$PWD" = /home/cube/proj && test "$HOME" = /home/cube && test -f /home/cube/proj/HYPER9.star && test -f /home/cube/sub/file.txt && test -f /home/cube/work/file.txt && test -f `+quote(outside)+`/file.txt && test ! -e `+quote(home)+` && test ! -e `+quote(project)+` && echo ok`), "ok\n"; got != want {
+		t.Errorf("the machine's paths printed %q, not %q", got, want)
+	}
+	if got, want := sh("echo made > made.txt && cat made.txt"), "made\n"; got != want {
+		t.Errorf("the project was written %q, not %q", got, want)
+	}
+	if got, want := sh("echo work > /home/cube/work/made.txt && cat /home/cube/work/made.txt"), "work\n"; got != want {
+		t.Errorf("the writable mount was written %q, not %q", got, want)
+	}
+	for _, at := range []string{"/home/cube/sub/new", quote(outside) + "/new"} {
+		if got, want := sh("if (echo x > "+at+") 2>/dev/null; then echo wrote; else echo read-only; fi"), "read-only\n"; got != want {
+			t.Errorf("a write to %s printed %q, not %q", at, got, want)
+		}
+	}
+	for file, want := range map[string]string{
+		filepath.Join(project, "made.txt"): "made\n",
+		filepath.Join(work, "made.txt"):    "work\n",
+	} {
+		if got := hostFile(t, m, file); got != want {
+			t.Errorf("%s holds %q, not %q", file, got, want)
+		}
+	}
+	for _, file := range []string{filepath.Join(sub, "new"), filepath.Join(outside, "new")} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("%s was made: %v", file, err)
+		}
+	}
 }
 
 // The built claude9, when there is one: Claude Code itself, in its machine

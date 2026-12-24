@@ -98,7 +98,7 @@ it("runs hypercube on the machine's program in the project, with its directory a
 	assert.match(opened.heard.log, new RegExp(`pwd=${project}`));
 	assert.match(opened.heard.log, new RegExp(`dir=${path.join(tmp, "checkout")}`));
 	assert.match(opened.heard.log, /h9=\/opt\/h9/);
-	assert.match(opened.heard.log, /args=run pi9 \/home\/op\/pi-env serve --token tok/);
+	assert.match(opened.heard.log, /args=run pi9 \/home\/cube\/pi-env serve --token tok/);
 	// Closing ends the stream, the stand-in ends, and the end is told once.
 	await transport.close();
 	const reason = String(await opened.ended);

@@ -62,6 +62,7 @@ type cube struct {
 	readonly    []readonly    // the project's paths the machine can't change
 	routes      []route       // what the machine reaches through MANIFOLD
 	caches      []string      // the caches its file and its modules name, for a build to make
+	mounts      []hostMount   // host directories the machine mounts
 }
 
 // A readonly is a path of the project that a cube's readonly names, which
@@ -83,6 +84,80 @@ func readonlyPaths(parts []*spec) []readonly {
 		}
 	}
 	return paths
+}
+
+// A hostMount is what mount() returns, for a cube's host directories: a host
+// directory, and whether the machine may write it.
+type hostMount struct {
+	path  string // a host path, absolute or under ~
+	write bool
+	from  string // the file that names it
+}
+
+func (m hostMount) String() string        { return "mount(" + m.path + ")" }
+func (m hostMount) Type() string          { return "mount" }
+func (m hostMount) Freeze()               {}
+func (m hostMount) Truth() starlark.Bool  { return true }
+func (m hostMount) Hash() (uint32, error) { return 0, errors.New("unhashable type: mount") }
+
+// mountPath returns p, a host path, cleaned: one absolute or under ~, and not
+// the host's root or ~.
+func mountPath(p string) (string, error) {
+	if p == "" || strings.ContainsAny(p, "\x00\r\n:") {
+		return "", fmt.Errorf("%q is no host path", p)
+	}
+	if p == "~" {
+		return "", fmt.Errorf("%q is the host's home, which the machine's home already is", p)
+	}
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		clean := path.Clean(rest)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+			return "", fmt.Errorf("%q is no path under the host's home", p)
+		}
+		return "~/" + clean, nil
+	}
+	clean := path.Clean(p)
+	if !path.IsAbs(clean) {
+		return "", fmt.Errorf("%q is no absolute host path, or ~/...", p)
+	}
+	if clean == "/" {
+		return "", fmt.Errorf("%q is the host's root, which a cube does not mount", p)
+	}
+	return clean, nil
+}
+
+// mountFn is mount(path, write=False): a host directory for the machine, at
+// its path under /home/cube when it is under the host's home, and at its own
+// path read-only when it is not.
+func mountFn(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var p string
+	var write bool
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "path", &p, "write?", &write); err != nil {
+		return nil, err
+	}
+	clean, err := mountPath(p)
+	if err != nil {
+		return nil, fmt.Errorf("mount: %w", err)
+	}
+	return hostMount{path: clean, write: write}, nil
+}
+
+// mountsOf returns the mounts the parts name, the later of a path in place of
+// the earlier, each where it was first named.
+func mountsOf(parts []*spec) []hostMount {
+	at := map[string]int{}
+	var mounts []hostMount
+	for _, s := range parts {
+		for _, m := range s.mounts {
+			if i, ok := at[m.path]; ok {
+				mounts[i] = m
+				continue
+			}
+			at[m.path] = len(mounts)
+			mounts = append(mounts, m)
+		}
+	}
+	return mounts
 }
 
 // A route is what route() returns, for a cube's routes: a host the machine
@@ -398,8 +473,8 @@ func evalProjectCube(src []byte, modules fs.FS) (*cube, error) {
 }
 
 // predeclared returns what every file and module has: arch, the steps,
-// route(), credential() and secret(), and layer(). A file has hyper9() too,
-// and a module doesn't.
+// route(), credential(), secret() and mount(), and layer(). A file has
+// hyper9() too, and a module doesn't.
 func predeclared() starlark.StringDict {
 	return starlark.StringDict{
 		"arch":       starlark.String(alpineRoots[runtime.GOARCH].arch),
@@ -411,6 +486,7 @@ func predeclared() starlark.StringDict {
 		"route":      starlark.NewBuiltin("route", routeFn),
 		"credential": starlark.NewBuiltin("credential", credentialFn),
 		"secret":     starlark.NewBuiltin("secret", secretFn),
+		"mount":      starlark.NewBuiltin("mount", mountFn),
 	}
 }
 
@@ -566,15 +642,17 @@ type spec struct {
 	gitIdentity bool        // git_identity: the host's git user, passed
 	readonly    []string    // readonly: paths of the project, cleaned
 	routes      []route     // routes: what the machine reaches through MANIFOLD
+	mounts      []hostMount // mounts: host directories the machine mounts
 }
 
 // parseSpec reads a call of hyper9() or layer() in file: run, net, env,
 // memory, credentials, plan, build, build_net, git_identity, readonly,
-// routes and layers.
+// routes, layers and mounts.
 // It returns the call's parts: each of its layers', in order, and then its
 // own.
 func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, allows allowed) ([]*spec, error) {
 	var run, net, credentials, build, buildNet, ro, routes, layers *starlark.List
+	var mounts *starlark.List
 	var env *starlark.Dict
 	var memory, extra string
 	var gitIdentity bool
@@ -583,7 +661,8 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 	}
 	if err := starlark.UnpackArgs(fn, args, kwargs, "run?", &run, "net?", &net, "env?", &env, "memory?", &memory,
 		"credentials?", &credentials, "plan?", &extra, "build?", &build, "build_net?", &buildNet,
-		"git_identity?", &gitIdentity, "readonly?", &ro, "routes?", &routes, "layers?", &layers); err != nil {
+		"git_identity?", &gitIdentity, "readonly?", &ro, "routes?", &routes, "layers?", &layers,
+		"mounts?", &mounts); err != nil {
 		return nil, err
 	}
 	s := &spec{from: file, memory: memory, extra: extra, gitIdentity: gitIdentity}
@@ -654,6 +733,16 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 				return nil, fmt.Errorf("%s: routes: %s: only a schematic names the host's secrets, and secret(%q) is one", fn, r.name, s.name)
 			}
 			s.routes = append(s.routes, r)
+		}
+	}
+	if mounts != nil {
+		for i := range mounts.Len() {
+			m, ok := mounts.Index(i).(hostMount)
+			if !ok {
+				return nil, fmt.Errorf("%s: mounts: %s is a %s, not a mount()", fn, mounts.Index(i), mounts.Index(i).Type())
+			}
+			m.from = file
+			s.mounts = append(s.mounts, m)
 		}
 	}
 	var parts []*spec
@@ -784,7 +873,7 @@ func buildRun(b plans.Builder, file string, parts []*spec, allowed ...string) pl
 // newCube is the plans of the schematic called name, from its parts: its
 // lines from file and its layers' modules, and the rest from hypercube.
 func newCube(name, file string, parts []*spec) (*cube, error) {
-	c := &cube{layered: true, readonly: readonlyPaths(parts), routes: routesOf(parts)}
+	c := &cube{layered: true, readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts)}
 	for _, s := range parts {
 		c.credentials = append(c.credentials, s.credentials...)
 		c.gitIdentity = c.gitIdentity || s.gitIdentity
@@ -853,7 +942,7 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 // layer: only the lines of what they give. A project with no build steps
 // has no layer.
 func newProjectCube(file string, parts []*spec) (*cube, error) {
-	c := &cube{readonly: readonlyPaths(parts), routes: routesOf(parts)}
+	c := &cube{readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts)}
 	p := plans.New().From(file)
 	for _, s := range parts {
 		c.layered = c.layered || len(s.steps) > 0

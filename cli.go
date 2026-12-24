@@ -269,5 +269,5 @@ func hostMachine(name string) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &machine{h9: h9, top: top, data: filepath.Join(home, dataDir), dir: dir, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, gopass: gopassBinary()}, nil
+	return &machine{h9: h9, top: top, data: filepath.Join(home, dataDir), dir: dir, hostHome: home, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, gopass: gopassBinary()}, nil
 }

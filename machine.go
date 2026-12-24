@@ -74,7 +74,8 @@ const (
 	cacheMount  = "/srv"
 	sharedCache = "~/" + dataDir + "/" + cacheDir
 	homeDir     = "home" // the project's directory of the machine's home
-	homeAt      = "/home/op"
+	homeAt      = "/home/cube"
+	homeMount   = "/mnt/home"
 	// emptyDir, in the user's dataDir, is the empty tree the machine's
 	// home is hung under in #L, which needs a name there for the bind.
 	emptyDir    = "empty"
@@ -188,7 +189,10 @@ type machine struct {
 	// dir is the project, the directory the machine works on. h9 runs in
 	// it, since h9 resolves a plan's relative paths from its working
 	// directory, and what a machine keeps of the project is in its dataDir.
-	dir            string
+	dir string
+	// hostHome is the host's home directory, which a host path under it is
+	// named by under homeAt.
+	hostHome       string
 	name           string              // the schematic, one of top's schematics/
 	edit           bool                // whether the machine can change what it is made from: see guarded
 	env            func(string) string // the host's environment
@@ -233,6 +237,276 @@ func (m *machine) cache() string {
 // from.
 func (m *machine) empty() string {
 	return filepath.Join(m.data, emptyDir)
+}
+
+// A hostDir is a host directory of a machine's path mapping: where it is on
+// the host, where it is in the machine, and whether the machine can write it.
+type hostDir struct {
+	from   string // the file that names it, hypercube for the project
+	host   string // the host path, absolute
+	guest  string // its path in the machine
+	inside bool   // under the host's home
+	write  bool
+}
+
+// cubeMounts returns the host directories the schematic and project cubes
+// mount.
+func (m *machine) cubeMounts() ([]hostMount, error) {
+	cube, err := m.cube()
+	if err != nil {
+		return nil, err
+	}
+	own, err := m.projectCube()
+	if err != nil {
+		return nil, err
+	}
+	var mounts []hostMount
+	if cube != nil {
+		mounts = append(mounts, cube.mounts...)
+	}
+	if own != nil {
+		mounts = append(mounts, own.mounts...)
+	}
+	return mounts, nil
+}
+
+// hostTarget returns p as an absolute host path, where it is in the machine,
+// and whether it is under the host's home. A host path under the home is at
+// homeAt plus its home-relative path; any other is at its host path.
+func (m *machine) hostTarget(p string) (host, guest string, inside bool, err error) {
+	if m.hostHome == "" {
+		return "", "", false, errors.New("host paths need the host's home directory")
+	}
+	if p == "~" {
+		p = m.hostHome
+	} else if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		p = filepath.Join(m.hostHome, filepath.FromSlash(rest))
+	}
+	if !filepath.IsAbs(p) {
+		return "", "", false, fmt.Errorf("%s is no absolute host path", p)
+	}
+	p = filepath.Clean(p)
+	if strings.ContainsAny(p, ":\x00\r\n") {
+		return "", "", false, fmt.Errorf("%s is not a path a plan's mount can name", p)
+	}
+	home := filepath.Clean(m.hostHome)
+	if !filepath.IsAbs(home) {
+		return "", "", false, fmt.Errorf("%s is no absolute host home", m.hostHome)
+	}
+	if p == home {
+		return "", "", false, fmt.Errorf("%s is the host's home, which the machine's home already is", p)
+	}
+	rel, err := filepath.Rel(home, p)
+	if err != nil {
+		return "", "", false, err
+	}
+	if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return p, path.Join(homeAt, filepath.ToSlash(rel)), true, nil
+	}
+	guest = filepath.ToSlash(p)
+	if guest == "/" || guest == "/tmp" || guest == path.Dir(homeAt) || strings.HasPrefix(guest, path.Dir(homeAt)+"/") {
+		return "", "", false, fmt.Errorf("%s would overlap the machine's own paths", p)
+	}
+	return p, guest, false, nil
+}
+
+// hostMounts returns the machine's host-path mounts: the project's, then
+// the cubes' mounts, the later of a host path in place of the earlier.
+// project is the project's entry, nil when the host's home is not known.
+func (m *machine) hostMounts(projectAccess string) (dirs []hostDir, project *hostDir, err error) {
+	mounts, err := m.cubeMounts()
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.hostHome == "" {
+		if len(mounts) > 0 {
+			return nil, nil, errors.New("host paths need the host's home directory")
+		}
+		return nil, nil, nil
+	}
+	at := map[string]int{}
+	host, guest, inside, err := m.hostTarget(m.dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	access := plans.RO
+	if inside && projectAccess != plans.RO {
+		access = plans.RW
+	}
+	d := hostDir{from: added, host: host, guest: guest, inside: inside, write: access == plans.RW}
+	dirs = append(dirs, d)
+	at[host] = 0
+	project = &d
+	for _, hm := range mounts {
+		host, guest, inside, err := m.hostTarget(hm.path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("mount %s: %w", hm.path, err)
+		}
+		if host == project.host {
+			continue
+		}
+		access := plans.RO
+		if inside && hm.write {
+			access = plans.RW
+		}
+		d := hostDir{from: hm.from, host: host, guest: guest, inside: inside, write: access == plans.RW}
+		if i, ok := at[host]; ok {
+			dirs[i] = d
+			continue
+		}
+		at[host] = len(dirs)
+		dirs = append(dirs, d)
+	}
+	return dirs, project, nil
+}
+
+// hostPlan returns p with the machine's host directories mounted: under the
+// home at /mnt/home/REL, which the home bind puts at homeAt/REL, or, outside
+// the home, at their own host paths through a read-only bind from a tree
+// beside the root, with a read-only empty tree at each ancestor Linux needs
+// to reach them. A path under /tmp is on h9's own /tmp.
+func (m *machine) hostPlan(p plans.Builder, dirs []hostDir) plans.Builder {
+	var in, out []hostDir
+	for _, d := range dirs {
+		if d.inside {
+			in = append(in, d)
+		} else {
+			out = append(out, d)
+		}
+	}
+	depth := func(s string) int { return strings.Count(s, "/") }
+	slices.SortFunc(in, func(a, b hostDir) int {
+		if c := cmp.Compare(depth(a.guest), depth(b.guest)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.guest, b.guest)
+	})
+	slices.SortFunc(out, func(a, b hostDir) int {
+		if c := cmp.Compare(depth(a.guest), depth(b.guest)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.guest, b.guest)
+	})
+	mp := plans.New()
+	for _, d := range in {
+		rel := strings.TrimPrefix(d.guest, homeAt+"/")
+		access := plans.RO
+		if d.write {
+			access = plans.RW
+		}
+		mp = mp.From(d.from).Dir(d.host, path.Join(homeMount, rel), access)
+	}
+	ancestors := map[string]bool{}
+	tmpAncestors := map[string]bool{}
+	for _, d := range out {
+		if underTmp(d.guest) {
+			for a := d.guest; a != "/tmp" && a != "/" && a != "."; a = path.Dir(a) {
+				tmpAncestors[a] = true
+			}
+			continue
+		}
+		for a := d.guest; a != "/" && a != "."; a = path.Dir(a) {
+			ancestors[a] = true
+		}
+	}
+	anc := make([]string, 0, len(ancestors))
+	for a := range ancestors {
+		anc = append(anc, a)
+	}
+	slices.SortFunc(anc, func(a, b string) int {
+		if c := cmp.Compare(depth(a), depth(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	for _, a := range anc {
+		mp = mp.From(added).Dir(m.empty(), "#L"+a, plans.RO)
+	}
+	anc = make([]string, 0, len(tmpAncestors))
+	for a := range tmpAncestors {
+		anc = append(anc, a)
+	}
+	slices.SortFunc(anc, func(a, b string) int {
+		if c := cmp.Compare(depth(a), depth(b)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a, b)
+	})
+	for _, a := range anc {
+		mp = mp.From(added).Dir(m.empty(), a, plans.RO)
+	}
+	for i, d := range out {
+		src := "/mnt/hcube" + strconv.Itoa(i)
+		mp = mp.From(d.from).Dir(d.host, src, plans.RO)
+		at := "#L" + d.guest
+		if underTmp(d.guest) {
+			at = d.guest
+		}
+		mp = mp.From(d.from).Bind(src, at, "")
+	}
+	return p.Layer(mp)
+}
+
+// underTmp reports whether p is under the guest's /tmp, which h9 mounts
+// over #L/tmp.
+func underTmp(p string) bool {
+	return p == "/tmp" || strings.HasPrefix(p, "/tmp/")
+}
+
+// cwdAccess returns the access of the plan's cwd line, or read-write when
+// there is none.
+func cwdAccess(p plans.Builder) string {
+	access := plans.RW
+	for _, l := range p.Lines() {
+		if len(l.Words) > 0 && l.Words[0] == "cwd" {
+			if len(l.Words) > 2 {
+				access = l.Words[2]
+			} else {
+				access = plans.RW
+			}
+		}
+	}
+	if access != plans.RO {
+		access = plans.RW
+	}
+	return access
+}
+
+// roCwd makes the plan's cwd read-only.
+func roCwd(p plans.Builder) plans.Builder {
+	return p.Map(func(l plans.Line) plans.Line {
+		if len(l.Words) == 0 || l.Words[0] != "cwd" {
+			return l
+		}
+		l.Words = slices.Clone(l.Words)
+		if len(l.Words) > 2 {
+			l.Words[2] = plans.RO
+		} else {
+			l.Words = append(l.Words, plans.RO)
+		}
+		return l
+	})
+}
+
+// wrapCwd returns prog after cd, in the machine, to dir. h9 starts every
+// run program at /mnt/term/cwd, so this is how a machine starts the harness
+// at the project's own path.
+func wrapCwd(dir string, prog []string) []string {
+	return append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", dir}, prog...)
+}
+
+// wrapRun returns p with its run line cd'd to dir.
+func wrapRun(p plans.Builder, dir string) plans.Builder {
+	var run []string
+	for _, l := range p.Lines() {
+		if len(l.Words) > 1 && l.Words[0] == "run" {
+			run = l.Words[1:]
+		}
+	}
+	if len(run) == 0 {
+		return p
+	}
+	return p.From(added + ", host paths").Run(wrapCwd(dir, run)...)
 }
 
 // prepareBuild makes what a machine that builds a layer mounts of the
@@ -408,6 +682,11 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if err != nil {
 		return p, err
 	}
+	dirs, project, err := m.hostMounts(cwdAccess(p.Layer(own)))
+	if err != nil {
+		return p, err
+	}
+	p = m.hostPlan(p, dirs)
 	if p, err = m.guarded(p.Layer(own).From(added)); err != nil {
 		return p, err
 	}
@@ -424,6 +703,12 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	}
 	if p, err = m.withGitIdentity(p); err != nil {
 		return p, err
+	}
+	if project != nil {
+		if !project.inside {
+			p = roCwd(p)
+		}
+		p = wrapRun(p, project.guest)
 	}
 	if !secrets {
 		return p, nil
@@ -914,6 +1199,13 @@ func (m *machine) command(ctx context.Context, prog ...string) (*exec.Cmd, error
 	p, err := m.plan(true)
 	if err != nil {
 		return nil, err
+	}
+	if len(prog) > 0 && m.hostHome != "" {
+		_, target, _, err := m.hostTarget(m.dir)
+		if err != nil {
+			return nil, err
+		}
+		prog = wrapCwd(target, prog)
 	}
 	return m.planned(ctx, m.dir, p, program(prog)...)
 }

@@ -140,11 +140,11 @@ func TestPlan(t *testing.T) {
 dir ~/.hypercube/vm/alpine:#L:ro
 dir ~/.hypercube/vm/x9/layer:#L:ro
 tmp '#L:up'
-dir ~/.hypercube/empty:#L/home/op:ro
+dir ~/.hypercube/empty:#L/home/cube:ro
 dir ./.hypercube/x9/home:/mnt/home:rw
-bind /mnt/home:#L/home/op:c
+bind /mnt/home:#L/home/cube:c
 cwd . rw
-env HOME=/home/op
+env HOME=/home/cube
 memory 4G
 env TERM=xterm
 env LANG=C.UTF-8
@@ -174,13 +174,13 @@ run claude
 		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" +
 		"dir '" + dir + "/.hypercube/vm/x9/layer:#L:ro'\n" +
 		"tmp '#L:up'\n" +
-		"dir '" + dir + "/.hypercube/empty:#L/home/op:ro'\n" +
+		"dir '" + dir + "/.hypercube/empty:#L/home/cube:ro'\n" +
 		"dir ./.hypercube/x9/home:/mnt/home:rw\n"
 
 	// A bare directory.
-	if got, want := text(false), roots+`bind '/mnt/home:#L/home/op:c'
+	if got, want := text(false), roots+`bind '/mnt/home:#L/home/cube:c'
 cwd . rw
-env HOME=/home/op
+env HOME=/home/cube
 memory 4G
 env TERM=xterm
 env LANG=C.UTF-8
@@ -216,9 +216,9 @@ env COLORTERM=truecolor
 dir './.hypercube/x9/project:#L:ro'
 
 # schematics/x9/AGENTS.plan
-bind '/mnt/home:#L/home/op:c'
+bind '/mnt/home:#L/home/cube:c'
 cwd . rw
-env HOME=/home/op
+env HOME=/home/cube
 env TERM=xterm
 run claude
 
@@ -308,14 +308,45 @@ deny read ./.hypercube/other9
 	}
 }
 
+// A project outside the host's home stays at its own path, read-only, and
+// starts there.
+func TestHostPathsOutsideHome(t *testing.T) {
+	top := t.TempDir()
+	writeFile(t, filepath.Join(top, schematicsDir, "x9.star"), `hyper9(run = ["sh"])`, 0o644)
+	home, project := t.TempDir(), t.TempDir()
+	m := &machine{h9: "h9", top: top, data: t.TempDir(), dir: project, hostHome: home, name: "x9", env: func(string) string { return "" }}
+	p, err := m.plan(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := p.ToPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"dir " + project + ":/mnt/hcube0:ro\n",
+		"bind '/mnt/hcube0:#L" + project + "'\n",
+		"cwd . ro\n",
+		"run /bin/sh -c 'cd \"$1\" && shift && exec \"$@\"' sh " + project + " sh\n",
+	} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, plan)
+		}
+	}
+}
+
 // The program on its arguments, with a stand-in for h9: the project is the
 // working directory, hypercube's directory is $HYPERCUBE, and under a
 // schematic's name the program runs that schematic's machine. What follows
 // `run` is the machine's, a flag the program has too among it.
 func TestCli(t *testing.T) {
 	dir := top(t, "x9", "dir ~/.hypercube/vm/alpine:#L:ro\nrun sh\n", "")
-	project, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(home, "project")
+	if err := os.Mkdir(project, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	record := filepath.Join(dir, "record")
@@ -323,7 +354,7 @@ func TestCli(t *testing.T) {
 	writeFile(t, h9, "#!/bin/sh\n{ echo \"in $(pwd -P)\"; echo \"arguments: $*\"; cat <&3; } > \"$RECORD\"\n", 0o755)
 	t.Setenv("H9", h9)
 	t.Setenv("HYPERCUBE", dir)
-	t.Setenv("HOME", dir)
+	t.Setenv("HOME", home)
 	t.Setenv("RECORD", record)
 	t.Setenv("TERM", "vt100")
 	t.Setenv("COLORTERM", "")
@@ -355,13 +386,14 @@ func TestCli(t *testing.T) {
 	if err := cli("hypercube", []string{"x9", "run"}); err == nil || !strings.Contains(err.Error(), "hypercube x9 assemble") {
 		t.Errorf("a schematic that isn't built: %v", err)
 	}
-	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
+	writeFile(t, filepath.Join(home, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
 	const guards = "# hypercube, without --edit\ndeny read ./HYPER9.star\ndeny read ./AGENTS.plan\ndeny read ./build.plan\n\n"
+	const wrapped = "/bin/sh -c cd \"$1\" && shift && exec \"$@\" sh /home/cube/project "
 	ran := func(args, guards string) string {
-		return "in " + project + "\narguments: --plan /dev/fd/3 -- " + args + "\n" +
-			"# schematics/x9/AGENTS.plan\ndir '" + dir + "/.hypercube/vm/alpine:#L:ro'\nrun sh\n\n" +
-			"# hypercube\ndeny read ./.git\ndeny read ./.hypercube/x9/project\ndeny read ./.hypercube/x9/project.built\n\n" + guards +
-			"# hypercube\nenv TERM=vt100\n"
+		return "in " + project + "\narguments: --plan /dev/fd/3 -- " + wrapped + args + "\n" +
+			"# schematics/x9/AGENTS.plan\ndir '" + home + "/.hypercube/vm/alpine:#L:ro'\n\n" +
+			"# hypercube\ndir " + project + ":/mnt/home/project:rw\ndeny read ./.git\ndeny read ./.hypercube/x9/project\ndeny read ./.hypercube/x9/project.built\n\n" + guards +
+			"# hypercube\nenv TERM=vt100\n\n# hypercube, host paths\nrun /bin/sh -c 'cd \"$1\" && shift && exec \"$@\"' sh /home/cube/project sh\n"
 	}
 	edited := strings.Replace(ran("sh", ""), "\n\n# hypercube\nenv", "\nenv", 1)
 	for _, c := range []struct {

@@ -7,7 +7,7 @@
 #
 # The Pi Roam plugin autonaut.hypercube starts this schematic with its own
 # program in place of the run line: pi-env's daemon for Linux, staged at
-# /home/op/pi-env (this project's .hypercube/pi9/home), which the plugin's
+# /home/cube/pi-env (this project's .hypercube/pi9/home), which the plugin's
 # connection speaks to. The model, the session and Pi's keys stay on the
 # host: the machine runs only the agents' tools, and the plan is their
 # permission system. A project's own HYPER9.star adds to it: hosts

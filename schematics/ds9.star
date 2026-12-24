@@ -1,7 +1,7 @@
 # ds9: the h9 machine DSH's execution-host daemon runs in.
 #
 # DSH itself stays on the host. This machine runs only the daemon its tools
-# use. The DSH bundle stages the matching daemon at /home/op, this project's
+# use. The DSH bundle stages the matching daemon at /home/cube, this project's
 # .hypercube/ds9/home, and starts the machine through hypercube.
 #
 #   bin/cube assemble ds9
@@ -12,7 +12,7 @@
 # quorum.dev for Go's module metadata. A project's cube adds further hosts.
 
 hyper9(
-    run = ["node", "/home/op/dsh-daemon.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"],
+    run = ["node", "/home/cube/dsh-daemon.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"],
 
     routes = [forgejo("https://git.assembly.forum", private = ["quorum.dev"])],  # TEMP: private projects
 

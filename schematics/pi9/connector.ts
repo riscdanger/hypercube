@@ -1,7 +1,7 @@
 // The hypercube machine kind's connector on the server (`MachineHosts`, target §7): starts the machine through
 // hypercube, stages pi-env's daemon in its home, and waits for the daemon's `hello`. A machine that can't start now
 // makes it unavailable, and the problem is kept for its Settings until a connection works. The machine is the h9
-// machine from `/`: the project at /mnt/term/cwd and the machine's own home (/home/op). Its HTTP requests go through
+// machine from `/`: the project at /mnt/term/cwd and the machine's own home (/home/cube). Its HTTP requests go through
 // pi-env `http` on the same connection (`connectionFetch`). The keeper closes what a connect opened.
 
 import type { Context, Reference } from "@earendil-works/pi-roam/v1";

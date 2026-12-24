@@ -70,6 +70,7 @@ It calls `hyper9` once, with arguments by name:
 - `build_net`: hosts the build reaches beyond Alpine's and those `fetch` and `apk` name, which are allowed by themselves.
 - `git_identity`: `True` to give the machine the host's git user, `user.name` and `user.email` as git on the host has them for the project, as `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. hypercube reads them when it starts the machine, so no file holds them; a variable the plan sets already is left as it is.
 - `readonly`: paths of the project the machine reads and can't change, or can't make where they aren't: `readonly = ["vendor", "LICENSE"]`. `--edit` leaves them read-only. A path is within the project, and none of `.env` or `.hypercube/`.
+- `mounts`: host directories to mount, each a `mount(path, write = False)`. A path under the host's home is at its home-relative path under `/home/cube`; one outside stays at its own path and is read-only whatever `write` says. `write` makes a path under the home writable.
 - `layers`: what modules' functions return, in order, under what the call itself says.
 
 `cache(name)` is where a build keeps downloads of its kind for the next, `/srv/NAME` in every machine that builds a layer: `cache("gems")`.
@@ -78,7 +79,8 @@ Every project's builds share it, and no machine to work in reaches it, so a step
 `fetch` keeps its files in `cache("fetch")`, and `apk` its packages in `cache("apk")`, reading the repository's index again each build.
 
 `arch` is the machine's architecture as Alpine names it, `aarch64` or `x86_64`, for a hash or a URL that depends on it.
-hypercube adds the rest, the same for every schematic: the root and its layers, `/home/op`, the project, and the rules for `.hypercube/`, `.env` and `.git`.
+hypercube adds the rest, the same for every schematic: the root and its layers, `/home/cube`, the project at its host-home path under `/home/cube` (where the run program starts) and at `/mnt/term/cwd`, and the rules for `.hypercube/`, `.env` and `.git`.
+A path under the host's home is at `/home/cube/...`; one outside stays at its own path, read-only. The host's home itself and paths that would overlap `/home` are refused.
 `bin/cube NAME print -l` shows every line and what it is from.
 
 A project's `HYPER9.star` calls `hyper9` with the same arguments, each of them optional, but `credentials`, which a project can't name, in a route's header either, nor a secret in a route's swap.
@@ -169,14 +171,14 @@ No file holds every module's: a module for another kind of work, `ruby.star`, br
 - `modules/`: the Starlark modules compiled into hypercube; a module not compiled in is read from here at run time.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
 - `~/.hypercube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude9/layer`, with `claude9/built`, made when a build ends well. `tools`, the layer `cubetool` is in. `~/.hypercube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.hypercube/empty/` is the empty tree a home is hung under in `#L`. `~/.hypercube/bin/` holds the program `bin/cube` builds.
-- `.hypercube/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/home/op`; `project`, the project's layer; and `project.built`, what that layer was built from.
+- `.hypercube/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/home/cube`; `project`, the project's layer; and `project.built`, what that layer was built from.
   A `.hypercube/` hypercube makes ignores itself in git.
 
 ## Inside the machine
 
 If you are the agent a schematic runs, this is where you are.
 
-- The project is `/mnt/term/cwd`, your working directory, and your writes to it land on the host.
+- The project is `/mnt/term/cwd`, and also its path under `/home/cube`, where the run program starts; your writes land on the host. A host directory the machine mounts is under `/home/cube` too, or, outside the home, at its own path read-only.
 - Yours to read and write: the whole project, `.hypercube/` among it, but what follows.
   Read-only unless the operator started the machine with `--edit`: what the next machine is made from, `HYPER9.star`, `AGENTS.plan` and `build.plan`, and in this repository `schematics/` and `modules/`. To change one, say what and why, and the operator runs `--edit`.
   Read-only always: `.git/hooks` and `.git/config`, which git on the host runs and obeys; your schematic's layer of the project, `.hypercube/NAME/project`, and its stamp, `project.built`, which the next machine runs on and only a build makes; and the paths the cubes' `readonly` names, which `bin/cube NAME print -l` shows.
@@ -186,7 +188,7 @@ If you are the agent a schematic runs, this is where you are.
 - The userland is Alpine: musl, BusyBox, `bash`, `git`, and what the project's layer adds. You are uid 0, which grants nothing outside the plan.
   In this repository the layer adds git and Go, the version `go.mod` names. It adds the modules `go.mod` names too, in `$GOMODCACHE`. Go fetches no other toolchain: `GOTOOLCHAIN=local`. A module the layer lacks, Go fetches through MANIFOLD and checks, `$GOPROXY` and `$GOSUMDB` being its routes: it is in memory, and lasts one run, so after a change to `go.mod` say so, and the operator builds the layer again. git commits as the operator's git user.
 - `bin/fmt` and `bin/test` run here, with the `goimports` and `staticcheck` of the project's layer, and the modules `go mod tidy` reads. The plan tests skip, since a machine has no h9, and the rest run.
-- `/home/op`, your home, is the project's, and is kept between machines. Every other write to the root, and `/tmp`, is in memory and ends with the machine: what you install there lasts one run.
+- `/home/cube`, your home, is the project's, and is kept between machines. Every other write to the root, and `/tmp`, is in memory and ends with the machine: what you install there lasts one run.
 - The network reaches only the hosts the plan's `netallow` lines name. Any other name fails to resolve, and a program can't listen.
   In this repository they are Claude's, the hosts code is on, GitHub among them, and Go's. git has no key or token for a host: it clones and fetches what is public.
   One line is a port of `127.0.0.1`: MANIFOLD, a gateway on the host, at the URLs your environment has, each a route to one host. The rest of the loopback is refused.

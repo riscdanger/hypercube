@@ -51,12 +51,12 @@ hyper9(
 dir '~/.hypercube/vm/alpine:#L:ro'
 dir '~/.hypercube/vm/x9/layer:#L:ro'
 tmp '#L:up'
-dir '~/.hypercube/empty:#L/home/op:ro'
+dir '~/.hypercube/empty:#L/home/cube:ro'
 dir ./.hypercube/x9/home:/mnt/home:rw
-bind '/mnt/home:#L/home/op:c'
+bind '/mnt/home:#L/home/cube:c'
 cwd . rw
 deny read ./.env
-env HOME=/home/op
+env HOME=/home/cube
 env TERM=xterm-256color
 env TMPDIR=/tmp
 net outbound
@@ -122,6 +122,33 @@ run /bin/sh -euc `; !strings.HasPrefix(build, want) {
 	}
 }
 
+// mounts ask for the machine's paths to follow the host's home, and a later
+// mount of a path replaces an earlier one.
+func TestCubeMounts(t *testing.T) {
+	c, err := evalCube("x9", []byte(`
+hyper9(
+    run = ["sh"],
+    mounts = [
+        mount("~/a", write = True),
+        mount("~/a"),
+        mount("/opt/x"),
+    ],
+)
+`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.mounts) != 2 {
+		t.Fatalf("mounts = %[1]q, want 2", c.mounts)
+	}
+	if want := (hostMount{path: "~/a", from: cubeFile("x9")}); c.mounts[0] != want {
+		t.Errorf("the first mount is %+v, not %+v", c.mounts[0], want)
+	}
+	if want := (hostMount{path: "/opt/x", from: cubeFile("x9")}); c.mounts[1] != want {
+		t.Errorf("the second mount is %+v, not %+v", c.mounts[1], want)
+	}
+}
+
 func TestCubeErrors(t *testing.T) {
 	for src, want := range map[string]string{
 		``:                               "no call of hyper9()",
@@ -142,13 +169,19 @@ func TestCubeErrors(t *testing.T) {
 		`fetch("https://example.com/x", to = "/x")`:                   "sha256",
 		`fetch("https://example.com/x", to = "/x", sha256 = "abc")`:   "64 hex",
 		`fetch("https://example.com/x", to = "x", sha256 = "` + `0")`: "absolute path",
-		`apk()`:               "no package",
-		`cache("")`:           "no cache's name",
-		`cache("a/b")`:        "no cache's name",
-		`cache("..")`:         "no cache's name",
-		`load("x.star", "x")`: "load",
-		`open("/etc/passwd")`: "open",
-		`[0 for a in range(100000) for b in range(100000)]`: "too many steps",
+		`apk()`:                                  "no package",
+		`cache("")`:                              "no cache's name",
+		`cache("a/b")`:                           "no cache's name",
+		`cache("..")`:                            "no cache's name",
+		`hyper9(run = ["sh"], mounts = ["~/a"])`: "not a mount()",
+		`hyper9(run = ["sh"], mounts = [mount("relative")])`: "absolute host path",
+		`hyper9(run = ["sh"], mounts = [mount("~")])`:        "host's home",
+		`hyper9(run = ["sh"], mounts = [mount("~/../x")])`:   "under the host's home",
+		`hyper9(run = ["sh"], mounts = [mount("/")])`:        "host's root",
+		`hyper9(run = ["sh"], mounts = [mount("/a:b")])`:     "no host path",
+		`load("x.star", "x")`:                                "load",
+		`open("/etc/passwd")`:                                "open",
+		`[0 for a in range(100000) for b in range(100000)]`:  "too many steps",
 	} {
 		if _, err := evalCube("x9", []byte(src), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s\ngives the error %v, with no %q", src, err, want)
