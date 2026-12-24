@@ -1,6 +1,6 @@
 # claude: the h9 machine Claude Code runs in, and how it is installed.
 #
-#   bin/cube claude assemble      build its Linux root, in ~/.hypercube/vm/
+#   bin/cube claude assemble      build its Linux root, in ~/.h9/cube/vm/
 #   bin/cube claude run        start it on the working directory
 #   bin/cube claude print -l   every line of its plan, hypercube's too
 #   bin/cube claude login claude  keep Claude's token on the host
@@ -53,7 +53,7 @@ hyper9(
     ],
 
     # With neither, use /login in the machine; the login is kept in the
-    # project's .hypercube/claude/home, for that project alone. A token in
+    # project's .h9/claude/home, for that project alone. A token in
     # the host's CLAUDE_CODE_OAUTH_TOKEN is the machine's to hold, in every
     # project, unless gopass keeps one: then the machine has the token that
     # stands for that.

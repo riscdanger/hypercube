@@ -35,8 +35,8 @@ beforeEach(() => {
 	writeFileSync(path.join(hypercube, "bin", "cube"), "#!/bin/sh\n", { mode: 0o755 });
 	chmodSync(path.join(hypercube, "bin", "cube"), 0o755);
 	writeFileSync(path.join(hypercube, "schematics", "pi.star"), "cube()\n");
-	mkdirSync(path.join(home, ".hypercube", "vm", "pi"), { recursive: true });
-	writeFileSync(path.join(home, ".hypercube", "vm", "pi", "built"), "now\n");
+	mkdirSync(path.join(home, ".h9", "cube", "vm", "pi"), { recursive: true });
+	writeFileSync(path.join(home, ".h9", "cube", "vm", "pi", "built"), "now\n");
 	const daemons = path.join(tmp, "daemons");
 	mkdirSync(path.join(daemons, `pi-env-linux-${ARCH}`), { recursive: true });
 	writeFileSync(path.join(daemons, `pi-env-linux-${ARCH}`, "pi-env"), "daemon\n");
@@ -67,18 +67,18 @@ it("resolves the machine's project, schematic, directory, program, h9 and daemon
 		schematic: "pi",
 		project,
 		directory: hypercube,
-		// No $HYPERCUBE_BIN and none in ~/.hypercube/bin: hypercube on $PATH.
+		// No $HYPERCUBE_BIN and none in ~/.h9/cube/bin: hypercube on $PATH.
 		program: "hypercube",
 		h9: "/opt/h9",
 		daemon: path.join(tmp, "daemons", `pi-env-linux-${ARCH}`, "pi-env"),
 	});
-	// $HYPERCUBE_BIN first, then the one bin/cube assembles in ~/.hypercube/bin.
+	// $HYPERCUBE_BIN first, then the one bin/cube assembles in ~/.h9/cube/bin.
 	process.env.HYPERCUBE_BIN = path.join(tmp, "bin", "hypercube");
 	assert.equal(resolveTarget(stored()).program, process.env.HYPERCUBE_BIN);
 	delete process.env.HYPERCUBE_BIN;
-	mkdirSync(path.join(home, ".hypercube", "bin"), { recursive: true });
-	writeFileSync(path.join(home, ".hypercube", "bin", "hypercube"), "");
-	assert.equal(resolveTarget(stored()).program, path.join(home, ".hypercube", "bin", "hypercube"));
+	mkdirSync(path.join(home, ".h9", "cube", "bin"), { recursive: true });
+	writeFileSync(path.join(home, ".h9", "cube", "bin", "hypercube"), "");
+	assert.equal(resolveTarget(stored()).program, path.join(home, ".h9", "cube", "bin", "hypercube"));
 });
 
 it("takes the machine's directory over $HYPERCUBE, and $HYPERCUBE over one found above the program", () => {
@@ -100,8 +100,8 @@ it("takes the schematic pi when the machine names none", () => {
 it("takes a directory schematic with the default root", () => {
 	mkdirSync(path.join(hypercube, "schematics", "shell"));
 	writeFileSync(path.join(hypercube, "schematics", "shell", "AGENTS.plan"), "");
-	mkdirSync(path.join(home, ".hypercube", "vm", "shell"));
-	writeFileSync(path.join(home, ".hypercube", "vm", "shell", "built"), "now\n");
+	mkdirSync(path.join(home, ".h9", "cube", "vm", "shell"));
+	writeFileSync(path.join(home, ".h9", "cube", "vm", "shell", "built"), "now\n");
 	assert.equal(resolveTarget(stored({ schematic: "shell" })).schematic, "shell");
 });
 
@@ -111,7 +111,7 @@ it("refuses a machine that can't start, saying what is missing", () => {
 	assert.throws(() => resolveTarget(stored({ schematic: "gone" })), /no schematic gone/);
 	assert.throws(() => resolveTarget(stored({ directory: project })), /no schematics/);
 	assert.throws(() => resolveTarget(stored({ directory: path.join(tmp, "gone") })), /isn't a folder/);
-	rmSync(path.join(home, ".hypercube", "vm", "pi", "built"));
+	rmSync(path.join(home, ".h9", "cube", "vm", "pi", "built"));
 	assert.throws(() => resolveTarget(stored()), /isn't built yet: run "hypercube pi assemble"/);
 });
 

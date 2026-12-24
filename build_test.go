@@ -124,8 +124,8 @@ func TestBuildLayer(t *testing.T) {
 	h9 := filepath.Join(dir, "h9")
 	writeFile(t, h9, `#!/bin/sh
 [ "$1 $2" = "--plan /dev/fd/3" ] && grep -q "^run build-x9$" <&3 || { echo "arguments: $*" >&2; exit 2; }
-[ -z "$(ls .hypercube/vm/x9/layer)" ] || { echo "the layer isn't empty" >&2; exit 2; }
-echo built >> .hypercube/vm/x9/layer/file
+[ -z "$(ls .h9/vm/x9/layer)" ] || { echo "the layer isn't empty" >&2; exit 2; }
+echo built >> .h9/vm/x9/layer/file
 echo run >> runs
 [ ! -e fail ]
 `, 0o755)
@@ -182,9 +182,9 @@ func TestBuildProject(t *testing.T) {
 	h9 := filepath.Join(dir, "h9")
 	writeFile(t, h9, `#!/bin/sh
 [ "$1 $2" = "--plan /dev/fd/3" ] || { echo "arguments: $*" >&2; exit 2; }
-grep -q "^dir './.hypercube/x9/project:#L:up'$" <&3 || { echo "the plan has no layer to write" >&2; exit 2; }
-[ -z "$(ls .hypercube/x9/project)" ] || { echo "the layer isn't empty" >&2; exit 2; }
-echo built >> .hypercube/x9/project/file
+grep -q "^dir './.h9/x9/project:#L:up'$" <&3 || { echo "the plan has no layer to write" >&2; exit 2; }
+[ -z "$(ls .h9/x9/project)" ] || { echo "the layer isn't empty" >&2; exit 2; }
+echo built >> .h9/x9/project/file
 echo run >> runs
 [ ! -e fail ]
 `, 0o755)

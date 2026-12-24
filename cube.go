@@ -773,7 +773,7 @@ func readonlyPath(p string) (string, error) {
 	case path.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../"):
 		return "", fmt.Errorf("%q is no path within the project", p)
 	}
-	for _, hidden := range []string{".env", dataDir} {
+	for _, hidden := range []string{".env", dataDir, formerDataDir} {
 		if clean == hidden || strings.HasPrefix(clean, hidden+"/") {
 			return "", fmt.Errorf("%q is hypercube's to hide or keep", p)
 		}

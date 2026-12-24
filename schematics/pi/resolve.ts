@@ -36,7 +36,7 @@ export function resolveTarget(data: StoredMachine): HypercubeTarget {
 	if (!existsSync(schematicFile) && !existsSync(path.join(schematicDir, "AGENTS.plan"))) {
 		throw new Error(`no schematic ${schematic}: ${directory}/schematics has none (expected ${schematic}.star)`);
 	}
-	const built = path.join(homedir(), ".hypercube", "vm", schematic, "built");
+	const built = path.join(homedir(), ".h9", "cube", "vm", schematic, "built");
 	if (!existsSync(built)) {
 		throw new Error(`${schematic} isn't built yet: run "hypercube ${schematic} assemble" in ${directory}`);
 	}
@@ -50,11 +50,11 @@ export function resolveTarget(data: StoredMachine): HypercubeTarget {
 	return { schematic, project, directory, program, h9, daemon };
 }
 
-/** The hypercube program: $HYPERCUBE_BIN, else the one `bin/cube` builds in ~/.hypercube/bin, else hypercube on $PATH. */
+/** The hypercube program: $HYPERCUBE_BIN, else the one `bin/cube` builds in ~/.h9/cube/bin, else hypercube on $PATH. */
 function programPath(): string {
 	const named = process.env.HYPERCUBE_BIN;
 	if (named !== undefined && named !== "") return named;
-	const built = path.join(homedir(), ".hypercube", "bin", "hypercube");
+	const built = path.join(homedir(), ".h9", "cube", "bin", "hypercube");
 	if (existsSync(built)) return built;
 	return "hypercube";
 }

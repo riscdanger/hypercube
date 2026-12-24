@@ -1,4 +1,4 @@
-// The pi-env daemon staged in the machine's home: `<project>/.hypercube/<schematic>/home/pi-env`, mode 0755, the
+// The pi-env daemon staged in the machine's home: `<project>/.h9/<schematic>/home/pi-env`, mode 0755, the
 // project's data folder ignoring itself in git as hypercube makes it, and the file copied again only when it changed.
 
 import assert from "node:assert/strict";
@@ -37,7 +37,7 @@ function target(change: Partial<HypercubeTarget> = {}): HypercubeTarget {
 
 it("stages the daemon at /home/cube/pi-env, executable, and the project's data folder ignores itself", () => {
 	assert.equal(stageDaemon(target()), MACHINE_DAEMON);
-	const data = path.join(tmp, "project", ".hypercube");
+	const data = path.join(tmp, "project", ".h9");
 	assert.equal(readFileSync(path.join(data, ".gitignore"), "utf8"), "*\n");
 	const staged = path.join(data, "pi", "home", "pi-env");
 	assert.equal(readFileSync(staged, "utf8"), "first\n");
@@ -45,7 +45,7 @@ it("stages the daemon at /home/cube/pi-env, executable, and the project's data f
 });
 
 it("keeps an existing .gitignore that is the person's, and copies the daemon again only when its size changed", () => {
-	const data = path.join(tmp, "project", ".hypercube");
+	const data = path.join(tmp, "project", ".h9");
 	mkdirSync(data);
 	writeFileSync(path.join(data, ".gitignore"), "notes\n");
 	stageDaemon(target());

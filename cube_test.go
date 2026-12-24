@@ -48,11 +48,11 @@ hyper9(
 )
 `)
 	if want := `# hypercube
-dir '~/.hypercube/vm/alpine:#L:ro'
-dir '~/.hypercube/vm/x9/layer:#L:ro'
+dir '~/.h9/cube/vm/alpine:#L:ro'
+dir '~/.h9/cube/vm/x9/layer:#L:ro'
 tmp '#L:up'
-dir '~/.hypercube/empty:#L/home/cube:ro'
-dir ./.hypercube/x9/home:/mnt/home:rw
+dir '~/.h9/cube/empty:#L/home/cube:ro'
+dir ./.h9/x9/home:/mnt/home:rw
 bind '/mnt/home:#L/home/cube:c'
 cwd . rw
 deny read ./.env
@@ -81,10 +81,10 @@ allow read ./docs
 	}
 	// The hosts of the steps are the build's network, each once.
 	if want := `# hypercube
-dir '~/.hypercube/vm/alpine:#L:ro'
-dir '~/.hypercube/vm/tools:#L:ro'
-dir '~/.hypercube/vm/x9/layer:#L:up'
-dir ~/.hypercube/cache:/mnt/cache:rw
+dir '~/.h9/cube/vm/alpine:#L:ro'
+dir '~/.h9/cube/vm/tools:#L:ro'
+dir '~/.h9/cube/vm/x9/layer:#L:up'
+dir ~/.h9/cube/cache:/mnt/cache:rw
 cwd ./schematics ro
 bind '/mnt/cache:#L/srv:c'
 net outbound
@@ -799,7 +799,7 @@ hyper9(layers = [docs()], readonly = ["./keys/", "docs/../LICENSE", "a b"])`), m
 	if c, err := evalCube("x9", []byte(`hyper9(run = ["sh"], readonly = ["vendor"])`), nil); err != nil || !slices.Equal(c.readonly, []readonly{{"vendor", cubeFile("x9")}}) {
 		t.Errorf("a schematic's readonly is %q, %v", c.readonly, err)
 	}
-	for _, p := range []any{"", ".", "./", "..", "../x", "a/../../x", "/etc", ".env", "./.env/x", ".hypercube", ".hypercube/x9/home", "a\nb", 1} {
+	for _, p := range []any{"", ".", "./", "..", "../x", "a/../../x", "/etc", ".env", "./.env/x", ".h9", ".h9/x9/home", ".hypercube", ".hypercube/x9/home", "a\nb", 1} {
 		src := fmt.Sprintf("hyper9(readonly = [%q])", p)
 		if n, ok := p.(int); ok {
 			src = fmt.Sprintf("hyper9(readonly = [%d])", n)

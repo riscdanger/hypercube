@@ -46,19 +46,22 @@ const (
 	credentialsFile = "credentials" // the host's variables a schematic's machine gets
 
 	// The Linux roots. Those every project shares are in the vm/ of the
-	// user's dataDir, ~/.hypercube: baseDir, for every machine, and under
+	// user's dataDir, ~/.h9/cube: baseDir, for every machine, and under
 	// each schematic's name layerDir, its harness. A schematic's plan names
 	// them as sharedRoots does, and hypercube puts the real path in. In a
-	// project's dataDir, under each schematic's name: what its machine keeps
-	// there.
-	dataDir      = ".hypercube"
-	sharedDir    = "vm"
-	sharedRoots  = "~/" + dataDir + "/" + sharedDir + "/"
-	baseDir      = "alpine"
-	layerDir     = "layer"         // the harness, installed by the schematic's build.plan
-	stampFile    = "built"         // made when a build of layerDir ends well
-	projectDir   = "project"       // the project's layer, built by its HYPER9.star or build.plan
-	projectStamp = "project.built" // what projectDir was built from
+	// project's dataDir, .h9, under each schematic's name: what its machine
+	// keeps there.
+	dataDir       = ".h9"
+	formerDataDir = ".hypercube"
+	userDataName  = "cube"
+	userDataDir   = dataDir + "/" + userDataName
+	sharedDir     = "vm"
+	sharedRoots   = "~/" + userDataDir + "/" + sharedDir + "/"
+	baseDir       = "alpine"
+	layerDir      = "layer"         // the harness, installed by the schematic's build.plan
+	stampFile     = "built"         // made when a build of layerDir ends well
+	projectDir    = "project"       // the project's layer, built by its HYPER9.star or build.plan
+	projectStamp  = "project.built" // what projectDir was built from
 
 	// The downloads a build keeps for the next, in the user's dataDir:
 	// cacheDir, which every machine that builds a layer mounts at
@@ -72,25 +75,31 @@ const (
 	// A plan names it as sharedRoots does.
 	toolsDir    = "tools"
 	cacheMount  = "/srv"
-	sharedCache = "~/" + dataDir + "/" + cacheDir
+	sharedCache = "~/" + userDataDir + "/" + cacheDir
 	homeDir     = "home" // the project's directory of the machine's home
 	homeAt      = "/home/cube"
 	homeMount   = "/mnt/home"
 	// emptyDir, in the user's dataDir, is the empty tree the machine's
 	// home is hung under in #L, which needs a name there for the bind.
 	emptyDir    = "empty"
-	sharedEmpty = "~/" + dataDir + "/" + emptyDir
+	sharedEmpty = "~/" + userDataDir + "/" + emptyDir
 
 	// added is what a line of a plan is from when no file holds it.
 	added = "hypercube"
 )
 
 // formerNames maps a project home's old schematic name to its plain one;
-// prepare moves the home.
+// prepare moves the home. formerDataDir is where project homes were before
+// they moved to dataDir.
 var formerNames = map[string]string{
 	"claude": "claude9",
 	"dsh":    "ds9",
 	"pi":     "pi9",
+}
+
+// userDataAt returns the user's dataDir under home: ~/.h9/cube.
+func userDataAt(home string) string {
+	return filepath.Join(home, filepath.FromSlash(userDataDir))
 }
 
 // h9Binary returns the h9 to run: $H9, else h9 on $PATH.
@@ -168,9 +177,9 @@ func checkSchematic(top, name string) error {
 	if name == baseDir {
 		return fmt.Errorf("no schematic can be named %q: %s%s is the Linux root they share", name, sharedRoots, baseDir)
 	}
-	if name == sharedDir {
-		// A project in the home directory has the user's dataDir for its own.
-		return fmt.Errorf("no schematic can be named %q: ~/%s/%s holds the Linux roots", name, dataDir, sharedDir)
+	if name == userDataName {
+		// A project in the home directory has this for its own.
+		return fmt.Errorf("no schematic can be named %q: ~/%s is the user's data directory", name, userDataDir)
 	}
 	names, err := schematics(top)
 	if err != nil {
@@ -191,7 +200,7 @@ type machine struct {
 	top string
 	// src holds hypercube's Go sources, which build cubetool: top, when "".
 	src string
-	// data is the user's dataDir, ~/.hypercube: in its sharedDir, the
+	// data is the user's dataDir, ~/.h9/cube: in its sharedDir, the
 	// roots every project's machines share.
 	data string
 	// dir is the project, the directory the machine works on. h9 runs in
@@ -1104,6 +1113,9 @@ func (m *machine) topInProject() (string, error) {
 // schematic's plan can't say it, since a new schematic would be a line
 // more in every other one.
 func (m *machine) hidden(p plans.Builder) (plans.Builder, error) {
+	if _, err := os.Lstat(filepath.Join(m.dir, formerDataDir)); err == nil {
+		p = p.DenyRead("./" + formerDataDir)
+	}
 	entries, err := os.ReadDir(filepath.Join(m.dir, dataDir))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return p, err
@@ -1176,21 +1188,37 @@ func (m *machine) prepare() error {
 			return err
 		}
 	}
-	if old, ok := formerNames[m.name]; ok {
-		oldHome := filepath.Join(m.dir, dataDir, old, homeDir)
-		newHome := m.vm(homeDir)
-		if _, err := os.Stat(newHome); errors.Is(err, fs.ErrNotExist) {
-			if _, err := os.Stat(oldHome); err == nil {
-				if err := os.MkdirAll(filepath.Dir(newHome), 0o755); err != nil {
-					return err
-				}
-				if err := os.Rename(oldHome, newHome); err != nil {
-					return err
-				}
-			}
-		}
+	if err := m.formerHome(); err != nil {
+		return err
 	}
 	return os.MkdirAll(m.vm(homeDir), 0o755)
+}
+
+// formerHome moves a project's home from the old dataDir or schematic name
+// to its current one, when it has not already moved.
+func (m *machine) formerHome() error {
+	newHome := m.vm(homeDir)
+	if _, err := os.Stat(newHome); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	candidates := []string{
+		filepath.Join(m.dir, formerDataDir, m.name, homeDir),
+	}
+	if old, ok := formerNames[m.name]; ok {
+		candidates = append(candidates,
+			filepath.Join(m.dir, formerDataDir, old, homeDir),
+			filepath.Join(m.dir, dataDir, old, homeDir),
+		)
+	}
+	for _, oldHome := range candidates {
+		if _, err := os.Stat(oldHome); err == nil {
+			if err := os.MkdirAll(filepath.Dir(newHome), 0o755); err != nil {
+				return err
+			}
+			return os.Rename(oldHome, newHome)
+		}
+	}
+	return nil
 }
 
 // ready reports what is to be built before the machine can start: the

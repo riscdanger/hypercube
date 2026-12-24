@@ -19,11 +19,11 @@ standard input and output (bytes as bytes over pipes, as hypercube's `TestExecHo
   the last problem starting it. Its status is `unavailable` after a failed start, until one works.
 - **The machine's folder**: a session on it works at `/mnt/term/cwd`, the project; that is also its home, so a session
   started "home" there works in the project. The project's files land on the host; writes elsewhere in the machine are
-  in memory and last one run, but `/home/cube` is the project's `.hypercube/<schematic>/home`, kept between runs.
+  in memory and last one run, but `/home/cube` is the project's `.h9/<schematic>/home`, kept between runs.
 - **Connections**: the server's keeper starts the machine at its first reach (so Files, terminals and a session's
   location check its folder); each session's worker makes its own connection for its agents' tools. Both stage
   pi-env's daemon from Pi Roam's shipped Linux daemon (`piEnvDaemons`) into the project's
-  `.hypercube/<schematic>/home/pi-env`.
+  `.h9/<schematic>/home/pi-env`.
 
 ## Setup
 
@@ -40,7 +40,7 @@ The plugin is this directory, `schematics/pi/` in the hypercube repository: inst
    - **Schematic**: `pi` (or another in the hypercube directory);
    - **Hypercube directory**: the checkout, e.g. `/Users/risc/p/dev/code/autonaut/hypercube` (empty: `$HYPERCUBE`).
 
-   The plugin finds the hypercube program as `$HYPERCUBE_BIN`, else `~/.hypercube/bin/hypercube`, else `hypercube` on
+   The plugin finds the hypercube program as `$HYPERCUBE_BIN`, else `~/.h9/cube/bin/hypercube`, else `hypercube` on
    `$PATH`; h9 as `$H9`, else `h9` on `$PATH`. These are read from the server's environment.
 
 3. Start a session on the machine (or move one with `pi__sessions__session__configure({ location: { machine, folder:

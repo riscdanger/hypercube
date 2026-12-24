@@ -15,9 +15,9 @@ test('stages the daemon and creates the data ignore file', async () => {
     await writeFile(source, '// first\n')
 
     const target = await stageDaemon(project, 'dsh', source)
-    assert.equal(target, path.join(project, '.hypercube', 'dsh', 'home', 'dsh-daemon.js'))
+    assert.equal(target, path.join(project, '.h9', 'dsh', 'home', 'dsh-daemon.js'))
     assert.equal(await readFile(target, 'utf8'), '// first\n')
-    assert.equal(await readFile(path.join(project, '.hypercube', '.gitignore'), 'utf8'), '*\n')
+    assert.equal(await readFile(path.join(project, '.h9', '.gitignore'), 'utf8'), '*\n')
 
     await writeFile(source, '// second\n')
     await stageDaemon(project, 'dsh', source)
@@ -32,11 +32,11 @@ test('keeps an existing data ignore file', async () => {
   try {
     const project = path.join(root, 'project')
     const source = path.join(root, 'daemon.js')
-    await mkdir(path.join(project, '.hypercube'), { recursive: true })
-    await writeFile(path.join(project, '.hypercube', '.gitignore'), 'keep\n')
+    await mkdir(path.join(project, '.h9'), { recursive: true })
+    await writeFile(path.join(project, '.h9', '.gitignore'), 'keep\n')
     await writeFile(source, '// daemon\n')
     await stageDaemon(project, 'dsh', source)
-    assert.equal(await readFile(path.join(project, '.hypercube', '.gitignore'), 'utf8'), 'keep\n')
+    assert.equal(await readFile(path.join(project, '.h9', '.gitignore'), 'utf8'), 'keep\n')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

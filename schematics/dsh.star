@@ -2,7 +2,7 @@
 #
 # DSH itself stays on the host. This machine runs only the daemon its tools
 # use. The DSH bundle stages the matching daemon at /home/cube, this project's
-# .hypercube/dsh/home, and starts the machine through hypercube.
+# .h9/dsh/home, and starts the machine through hypercube.
 #
 #   bin/cube dsh assemble
 #   bin/cube dsh print -l

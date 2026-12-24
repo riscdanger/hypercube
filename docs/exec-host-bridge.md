@@ -74,11 +74,11 @@ Pin a copy in the schematic only if the plugin and machine are released together
 The provider resolves `daemon.js` from its own `@deepseek-ai/dsh-exec-host` dependency and writes it to:
 
 ```
-<project>/.hypercube/dsh/home/dsh-daemon.js
+<project>/.h9/dsh/home/dsh-daemon.js
 ```
 
 That directory is the machine's `/home/cube`, so the run line above finds it.
-When `<project>/.hypercube` does not exist, the provider creates it with the same `*` `.gitignore` hypercube would create, so the staged daemon never becomes an untracked project file.
+When `<project>/.h9` does not exist, the provider creates it with the same `*` `.gitignore` hypercube would create, so the staged daemon never becomes an untracked project file.
 The staging step belongs behind one small function with a test, because it reaches into hypercube's data-directory convention.
 
 The daemon is the published `lib/daemon.js` from `@deepseek-ai/dsh-exec-host`.

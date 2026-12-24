@@ -23,7 +23,7 @@ export async function stageDaemon(project, schematic, daemon) {
   }
   if (!stats.isDirectory()) throw new Error(`dsh: project ${project} is not a directory`)
 
-  const data = path.join(project, '.hypercube')
+  const data = path.join(project, '.h9')
   let hasData = true
   try {
     await fs.access(data)

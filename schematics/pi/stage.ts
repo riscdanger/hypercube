@@ -1,4 +1,4 @@
-// The pi-env daemon, staged where the machine runs it: in the machine's home, `<project>/.hypercube/<schematic>/home`,
+// The pi-env daemon, staged where the machine runs it: in the machine's home, `<project>/.h9/<schematic>/home`,
 // which the machine mounts at /home/cube. The server's connection and each session's worker's stage it, so the first of them
 // to reach the machine leaves it there and the others find it. Only Node's own modules: both facets import this.
 
@@ -15,7 +15,7 @@ export const MACHINE_DAEMON = "/home/cube/pi-env";
  * after, so a machine starting meanwhile runs a whole one.
  */
 export function stageDaemon(target: HypercubeTarget): string {
-	const data = path.join(target.project, ".hypercube");
+	const data = path.join(target.project, ".h9");
 	if (!existsSync(data)) {
 		mkdirSync(data, { recursive: true, mode: 0o755 });
 		writeFileSync(path.join(data, ".gitignore"), "*\n");

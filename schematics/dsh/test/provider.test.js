@@ -86,7 +86,7 @@ test('registers a host and opens its h9 channel', async () => {
     assert.equal(channel.input, child.stdout)
     assert.equal(channel.output, child.stdin)
     assert.equal(channel.security.kind, 'authenticated-transport')
-    assert.equal(await readFile(path.join(project, '.hypercube', 'dsh', 'home', 'dsh-daemon.js'), 'utf8'), '// daemon\n')
+    assert.equal(await readFile(path.join(project, '.h9', 'dsh', 'home', 'dsh-daemon.js'), 'utf8'), '// daemon\n')
     channel.close()
     assert.equal(fake.terminated(), 1)
   } finally {

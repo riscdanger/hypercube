@@ -28,7 +28,7 @@ Replace the paths and project with the ones to expose.
 ```yaml
 - id: hypercube-dsh
   config:
-    hypercube: ~/.hypercube/bin/hypercube
+    hypercube: ~/.h9/cube/bin/hypercube
     hypercubeDir: ~/src/hypercube
     h9: ~/src/hyper9/zig-out/bin/h9
     hosts:
@@ -69,11 +69,11 @@ Start with a full-access Session permission and let the h9 plan be the boundary,
 Before each channel opens, the provider writes the matching `dsh-daemon.js` into:
 
 ```
-<project>/.hypercube/dsh/home/dsh-daemon.js
+<project>/.h9/dsh/home/dsh-daemon.js
 ```
 
 That directory is the machine's `/home/cube`.
-If `<project>/.hypercube` did not exist, the provider creates it with the same `*` `.gitignore` hypercube creates.
+If `<project>/.h9` did not exist, the provider creates it with the same `*` `.gitignore` hypercube creates.
 
 ## Limits
 

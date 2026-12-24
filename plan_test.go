@@ -7,7 +7,7 @@ package hypercube
 // h9.
 //
 // The tests skip without h9, or without a Linux root: $H9_LINUX, an
-// unpacked root with a shell, else the built ~/.hypercube/vm/alpine.
+// unpacked root with a shell, else the built ~/.h9/cube/vm/alpine.
 
 import (
 	"bytes"
@@ -141,13 +141,13 @@ func scratch(t *testing.T, name string) *machine {
 }
 
 // userShared returns the path of an entry of the user's own sharedDir, in
-// ~/.hypercube, where bin/cube assembles the roots.
+// ~/.h9/cube, where bin/cube assembles the roots.
 func userShared(elem ...string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return filepath.Join(append([]string{"/nonexistent"}, elem...)...)
 	}
-	return filepath.Join(append([]string{home, dataDir, sharedDir}, elem...)...)
+	return filepath.Join(append([]string{userDataAt(home), sharedDir}, elem...)...)
 }
 
 // built marks the project's layer as built from its build.plan, on the
@@ -327,7 +327,7 @@ func TestPlanFiles(t *testing.T) {
 			{false, "echo evil > new.config && mv new.config .git/config"},
 			{false, "mv .git moved"},
 
-			// Hidden: .env, and what .hypercube/ holds of another schematic.
+			// Hidden: .env, and what .h9/ holds of another schematic.
 			{false, "cat .env"},
 			{false, "ls -a | grep -qx .env"},
 			{false, "cat " + dataDir + "/" + neighbor + "/" + homeDir + "/token"},
