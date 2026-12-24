@@ -38,7 +38,7 @@ export function resolveTarget(data: StoredMachine): HypercubeTarget {
 	}
 	const built = path.join(homedir(), ".hypercube", "vm", schematic, "built");
 	if (!existsSync(built)) {
-		throw new Error(`${schematic} isn't built yet: run "hypercube build ${schematic}" in ${directory}`);
+		throw new Error(`${schematic} isn't built yet: run "hypercube assemble ${schematic}" in ${directory}`);
 	}
 
 	const h9 = process.env.H9 !== undefined && process.env.H9 !== "" ? process.env.H9 : "h9";

@@ -1,6 +1,6 @@
 # claude9: the h9 machine Claude Code runs in, and how it is installed.
 #
-#   bin/cube build claude9      build its Linux root, in ~/.hypercube/vm/
+#   bin/cube assemble claude9      build its Linux root, in ~/.hypercube/vm/
 #   bin/cube run claude9        start it on the working directory
 #   bin/cube print -l claude9   every line of its plan, hypercube's too
 #   bin/cube login claude9 claude  keep Claude's token on the host
@@ -68,7 +68,7 @@ hyper9(
             to = "/etc/apk/keys/claude-code.rsa.pub",
             sha256 = "395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6",
         ),
-        # The stable channel: `bin/cube build -f claude9` installs its
+        # The stable channel: `bin/cube assemble -f claude9` installs its
         # newest. bash is the shell Claude Code runs its commands in, and
         # git what it reads a repository with.
         apk(

@@ -362,7 +362,7 @@ func TestLogin(t *testing.T) {
         route("b", "https://b.example.com", swap = {"x-key": secret("b")}),
     `)
 	two.gopass, two.stdin = gopass, strings.NewReader("b-secret\n")
-	if err := two.login(""); err == nil || !strings.Contains(err.Error(), "hypercube login x9 a") {
+	if err := two.login(""); err == nil || !strings.Contains(err.Error(), "hypercube x9 login a") {
 		t.Errorf("a schematic with two secrets: %v", err)
 	}
 	if err := two.login("b"); err != nil {

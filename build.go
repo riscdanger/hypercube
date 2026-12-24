@@ -36,6 +36,107 @@ var (
 // maxRoot bounds what fetch reads. The minirootfs is 4 MB.
 const maxRoot = 64 << 20
 
+// ANSI styling for the assemble report, on only when stderr is a terminal
+// that wants it: no NO_COLOR, and TERM not dumb.
+const (
+	ansiReset  = "\x1b[0m"
+	ansiBold   = "\x1b[1m"
+	ansiDim    = "\x1b[2m"
+	ansiGreen  = "\x1b[32m"
+	ansiYellow = "\x1b[33m"
+	ansiBlue   = "\x1b[34m"
+	ansiCyan   = "\x1b[36m"
+)
+
+// report writes an assemble's lines to stderr, one to each layer:
+//
+//	[built] claude9  plan 9f2c1a3b4e5d  built 2026-12-22 05:44
+//	[built] claude9 for ~/curr/dir  plan 275b06eea972  on 9f2c1a3b4e5d
+//
+// A layer already built says [ok] in place of [built], one being built
+// says [build], and one fetched says [fetch].
+type report struct {
+	w     io.Writer
+	color bool
+}
+
+func (m *machine) report() report {
+	r := report{w: m.stderr}
+	if r.w == nil {
+		r.w = io.Discard
+	}
+	if f, ok := m.stderr.(*os.File); ok && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
+		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			r.color = true
+		}
+	}
+	return r
+}
+
+func (r report) paint(code, text string) string {
+	if !r.color || text == "" {
+		return text
+	}
+	return code + text + ansiReset
+}
+
+// say writes "[tag] name  detail", the tag padded to seven columns.
+func (r report) say(tag, code, name, detail string) {
+	s := "[" + tag + "]"
+	line := r.paint(code, s) + strings.Repeat(" ", 7-len(s)) + r.paint(ansiBold, name)
+	if detail != "" {
+		line += "  " + detail
+	}
+	fmt.Fprintln(r.w, line)
+}
+
+// hash is a hex digest as the report shows it: its first 12 digits.
+func (r report) hash(sum string) string {
+	if len(sum) > 12 {
+		sum = sum[:12]
+	}
+	return r.paint(ansiCyan, sum)
+}
+
+func (r report) dim(s string) string { return r.paint(ansiDim, s) }
+
+// splitStamp returns the fields of a stamp: when a layer was built, and the
+// hash of what it was built from, which a stamp from before has not.
+func splitStamp(s string) (when, sum string) {
+	f := strings.Fields(s)
+	if len(f) > 0 {
+		when = f[0]
+	}
+	if len(f) > 1 {
+		sum = f[1]
+	}
+	return when, sum
+}
+
+// clock is a stamp's time as a terminal shows it: local, to the minute.
+func clock(when string) string {
+	t, err := time.Parse(time.RFC3339Nano, when)
+	if err != nil {
+		return when
+	}
+	return t.Local().Format("2006-01-02 15:04")
+}
+
+// tilde is dir with the user's home as ~.
+func tilde(dir string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return dir
+	}
+	if dir == home {
+		return "~"
+	}
+	if strings.HasPrefix(dir, home+string(filepath.Separator)) {
+		return "~" + strings.TrimPrefix(dir, home)
+	}
+	return dir
+}
+
 // build builds the machine's Linux root: the Alpine base, when there is
 // none yet, the schematic's layer, and the project's.
 func (m *machine) build(ctx context.Context, force bool) error {
@@ -52,17 +153,20 @@ func (m *machine) build(ctx context.Context, force bool) error {
 // minirootfs for the host's architecture. It is unpacked beside baseDir
 // and renamed, so a baseDir is always a whole one.
 func (m *machine) buildBase(ctx context.Context) error {
+	r := m.report()
 	root := m.shared(baseDir)
-	if _, err := os.Stat(root); err == nil {
-		return nil
-	}
 	pin, ok := alpineRoots[runtime.GOARCH]
 	if !ok {
 		return fmt.Errorf("no pinned root for %s", runtime.GOARCH)
 	}
+	name := "alpine " + alpineVersion
+	if _, err := os.Stat(root); err == nil {
+		r.say("ok", ansiBlue, name, "sha256 "+r.hash(pin.sha256))
+		return nil
+	}
 	branch := "v" + alpineVersion[:strings.LastIndex(alpineVersion, ".")]
 	url := fmt.Sprintf("%s/%s/releases/%s/alpine-minirootfs-%s-%s.tar.gz", alpineMirror, branch, pin.arch, alpineVersion, pin.arch)
-	fmt.Fprintln(m.stderr, "hypercube: fetching", url)
+	r.say("fetch", ansiYellow, name, "sha256 "+r.hash(pin.sha256)+"  "+r.dim(url))
 	tarball, err := fetch(ctx, url, pin.sha256)
 	if err != nil {
 		return err
@@ -77,7 +181,11 @@ func (m *machine) buildBase(ctx context.Context) error {
 	if err := untar(bytes.NewReader(tarball), tmp); err != nil {
 		return err
 	}
-	return os.Rename(tmp, root)
+	if err := os.Rename(tmp, root); err != nil {
+		return err
+	}
+	r.say("built", ansiGreen, name, "sha256 "+r.hash(pin.sha256))
+	return nil
 }
 
 // fetch returns what url serves, if its SHA-256 is sum.
@@ -113,9 +221,15 @@ func fetch(ctx context.Context, url, sum string) ([]byte, error) {
 // one. stampFile is made when a build ends well, and a layer without it is
 // built from nothing.
 func (m *machine) buildLayer(ctx context.Context, force bool) error {
+	r := m.report()
 	stamp, layer := m.shared(m.name, stampFile), m.shared(m.name, layerDir)
-	if _, err := os.Stat(stamp); err == nil && !force {
-		fmt.Fprintf(m.stderr, "hypercube: %s is built: build -f builds its layer again\n", m.name)
+	if data, err := os.ReadFile(stamp); err == nil && !force {
+		when, sum := splitStamp(string(data))
+		detail := r.dim("built " + clock(when))
+		if sum != "" {
+			detail = "plan " + r.hash(sum) + "  " + detail
+		}
+		r.say("ok", ansiBlue, m.name, detail)
 		return nil
 	}
 	stop, err := m.serveBuild()
@@ -124,6 +238,15 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	}
 	defer stop()
 	// Before the layer is emptied: a schematic with an error leaves it.
+	p, err := m.buildPlan()
+	if err != nil {
+		return err
+	}
+	text, err := p.ToPlan()
+	if err != nil {
+		return err
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
 	cmd, err := m.buildCommand(ctx)
 	if err != nil {
 		return err
@@ -138,12 +261,18 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	if err := empty(stamp, layer); err != nil {
 		return err
 	}
+	r.say("build", ansiYellow, m.name, "plan "+r.hash(sum))
 	if err := finish(cmd); err != nil {
 		return err
 	}
 	// To the nanosecond: a project's layer is built on this one, and no
-	// other.
-	return os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), 0o644)
+	// other. The hash is what the layer was built from: its plan.
+	when := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := os.WriteFile(stamp, []byte(when+" "+sum+"\n"), 0o644); err != nil {
+		return err
+	}
+	r.say("built", ansiGreen, m.name, "plan "+r.hash(sum)+"  "+r.dim("built "+clock(when)))
+	return nil
 }
 
 // empty removes a layer's stamp, and then makes the layer an empty
@@ -215,29 +344,34 @@ func (m *machine) projectPlan() (plans.Builder, error) {
 
 // projectWants returns what the stamp of the project's layer holds when
 // the layer is the one to run on: what builds it, by its hash, and the
-// build of the harness's layer it sits on. What builds a projectCubeFile's
-// layer is the lines it makes, its modules' among them; a build.plan's is
-// the file. It is "" for a project that builds none, which has no layer.
-func (m *machine) projectWants() (string, error) {
+// build of the harness's layer it sits on. It also returns the hash, and
+// the harness's stamp, as the report shows them. What builds a
+// projectCubeFile's layer is the lines it makes, its modules' among them;
+// a build.plan's is the file. It is "" for a project that builds none,
+// which has no layer.
+func (m *machine) projectWants() (wants, sum, harness string, err error) {
 	file, own, err := m.projectBuild()
 	if err != nil || file == "" {
-		return "", err
+		return "", "", "", err
 	}
 	var plan []byte
 	if file == projectCubeFile {
 		text, err := own.ToPlan()
 		if err != nil {
-			return "", err
+			return "", "", "", err
 		}
 		plan = []byte(text)
 	} else if plan, err = os.ReadFile(filepath.Join(m.dir, file)); err != nil {
-		return "", err
+		return "", "", "", err
 	}
-	harness, err := os.ReadFile(m.shared(m.name, stampFile))
+	h, err := os.ReadFile(m.shared(m.name, stampFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+		return "", "", "", err
 	}
-	return fmt.Sprintf("%s %x on %s of %s\n", file, sha256.Sum256(plan), m.name, strings.TrimSpace(string(harness))), nil
+	sum = fmt.Sprintf("%x", sha256.Sum256(plan))
+	harness = strings.TrimSpace(string(h))
+	wants = fmt.Sprintf("%s %s on %s of %s\n", file, sum, m.name, harness)
+	return wants, sum, harness, nil
 }
 
 // projectBuild returns the file that builds the project's layer, and the
@@ -271,13 +405,22 @@ func (m *machine) projectBuild() (string, plans.Builder, error) {
 // again, or under force. A script the file runs is not looked at: after a
 // change to one, force.
 func (m *machine) buildProject(ctx context.Context, force bool) error {
-	wants, err := m.projectWants()
+	r := m.report()
+	name := m.name + " for " + tilde(m.dir)
+	wants, sum, harness, err := m.projectWants()
 	if err != nil || wants == "" {
+		if err == nil {
+			r.say("ok", ansiBlue, name, r.dim("no build steps"))
+		}
 		return err
 	}
-	project, stamp := filepath.Base(m.dir), m.vm(projectStamp)
+	on := ""
+	if _, hsum := splitStamp(harness); hsum != "" {
+		on = "  " + r.dim("on ") + r.hash(hsum)
+	}
+	stamp := m.vm(projectStamp)
 	if got, err := os.ReadFile(stamp); err == nil && string(got) == wants && !force {
-		fmt.Fprintf(m.stderr, "hypercube: %s's layer on %s is built: build -f builds it again\n", project, m.name)
+		r.say("ok", ansiBlue, name, "plan "+r.hash(sum)+on)
 		return nil
 	}
 	if err := m.prepare(); err != nil {
@@ -298,7 +441,7 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if err := empty(stamp, m.vm(projectDir)); err != nil {
 		return err
 	}
-	fmt.Fprintf(m.stderr, "hypercube: building %s's layer on %s\n", project, m.name)
+	r.say("build", ansiYellow, name, "plan "+r.hash(sum)+on)
 	cmd, err := m.projectCommand(ctx)
 	if err != nil {
 		return err
@@ -306,7 +449,11 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if err := finish(cmd); err != nil {
 		return err
 	}
-	return os.WriteFile(stamp, []byte(wants), 0o644)
+	if err := os.WriteFile(stamp, []byte(wants), 0o644); err != nil {
+		return err
+	}
+	r.say("built", ansiGreen, name, "plan "+r.hash(sum)+on)
+	return nil
 }
 
 // projectCommand returns h9 on projectPlan, running prog in place of the

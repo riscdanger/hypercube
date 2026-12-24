@@ -306,7 +306,7 @@ deny read ./.hypercube/other9
 // The program on its arguments, with a stand-in for h9: the project is the
 // working directory, hypercube's directory is $HYPERCUBE, and under a
 // schematic's name the program runs that schematic's machine. What follows
-// the schematic is the machine's, a flag the program has too among it.
+// `run` is the machine's, a flag the program has too among it.
 func TestCli(t *testing.T) {
 	dir := top(t, "x9", "dir ~/.hypercube/vm/alpine:#L:ro\nrun sh\n", "")
 	project, err := filepath.EvalSymlinks(t.TempDir())
@@ -327,20 +327,27 @@ func TestCli(t *testing.T) {
 	cli := func(self string, args []string) error { return Command(self, args).Execute() }
 	for _, args := range [][]string{
 		{"start", "x9"},
+		{"assemble"},
 		{"build"},
 		{"run"},
-		{"print", "x9", "y9"},
-		{"print", "-b", "-p", "x9"},
-		{"run", "-f", "x9"},
+		// The schematic comes first.
+		{"run", "x9"},
+		{"print", "x9"},
+		{"y9", "run"},
+		{"x9", "start"},
+		{"x9", "shell", "sh"},
+		{"x9", "print", "y9"},
+		{"x9", "print", "-b", "-p"},
+		{"x9", "run", "-f"},
 		{"login"},
-		{"login", "x9"},
-		{"login", "x9", "a", "b"},
+		{"x9", "login"},
+		{"x9", "login", "a", "b"},
 	} {
 		if err := cli("hypercube", args); err == nil {
 			t.Errorf("hypercube %q: no error", args)
 		}
 	}
-	if err := cli("hypercube", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "hypercube build x9") {
+	if err := cli("hypercube", []string{"x9", "run"}); err == nil || !strings.Contains(err.Error(), "hypercube x9 assemble") {
 		t.Errorf("a schematic that isn't built: %v", err)
 	}
 	writeFile(t, filepath.Join(dir, dataDir, sharedDir, "x9", stampFile), "2026-01-01T00:00:00Z\n", 0o644)
@@ -357,13 +364,16 @@ func TestCli(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"hypercube", []string{"run", "x9", "sh", "-c", "true", "--help"}, ran("sh -c true --help", guards)},
+		{"hypercube", []string{"x9", "run", "sh", "-c", "true", "--help"}, ran("sh -c true --help", guards)},
 		{"/usr/local/bin/x9", []string{"sh", "-c", "true", "--help"}, ran("sh -c true --help", guards)},
-		// --edit is the program's before the schematic, and the machine's
+		// --edit is the program's before the machine's program, and the machine's
 		// after it, but under the schematic's name as its first argument.
-		{"hypercube", []string{"run", "--edit", "x9", "sh"}, edited},
+		{"hypercube", []string{"x9", "run", "--edit", "sh"}, edited},
+		{"hypercube", []string{"x9", "shell"}, ran("sh", guards)},
+		{"hypercube", []string{"x9", "shell", "--edit"}, edited},
+		{"/usr/local/bin/x9", []string{"-c", "true"}, ran("-c true", guards)},
 		{"/usr/local/bin/x9", []string{"--edit", "sh"}, edited},
-		{"hypercube", []string{"run", "x9", "sh", "--edit"}, ran("sh --edit", guards)},
+		{"hypercube", []string{"x9", "run", "sh", "--edit"}, ran("sh --edit", guards)},
 		{"/usr/local/bin/x9", []string{"sh", "--edit"}, ran("sh --edit", guards)},
 	} {
 		want := c.want
@@ -387,7 +397,7 @@ func TestCli(t *testing.T) {
 	}
 
 	t.Setenv("HYPERCUBE", project)
-	if err := cli("hypercube", []string{"run", "x9"}); err == nil || !strings.Contains(err.Error(), "$HYPERCUBE") {
+	if err := cli("hypercube", []string{"x9", "run"}); err == nil || !strings.Contains(err.Error(), "$HYPERCUBE") {
 		t.Errorf("a $HYPERCUBE with no schematics: %v", err)
 	}
 }
@@ -488,7 +498,7 @@ deny read ./build.plan
 		t.Errorf("the plan that builds the project's layer is, %v:\n%s\nwith no %q", err, got, want)
 	}
 
-	wants, err := m.projectWants()
+	wants, _, _, err := m.projectWants()
 	if err != nil || !strings.HasPrefix(wants, projectCubeFile+" ") {
 		t.Fatalf("the project's layer wants %q, %v", wants, err)
 	}
@@ -512,7 +522,7 @@ deny read ./build.plan
 	// With no build steps, the project has no layer.
 	writeFile(t, filepath.Join(project, projectCubeFile), `hyper9(env = {"A": "1"})`, 0o644)
 	m.projectEvaluated = nil
-	if wants, err := m.projectWants(); wants != "" || err != nil {
+	if wants, _, _, err := m.projectWants(); wants != "" || err != nil {
 		t.Errorf("a project's file with no steps wants a layer: %q, %v", wants, err)
 	}
 	if p, _ := m.plan(false); strings.Contains(must(p.ToPlan()), "/"+projectDir+":#L") {

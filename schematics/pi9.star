@@ -1,6 +1,6 @@
 # pi9: the h9 machine Pi's agents' tools run in, and how its root is built.
 #
-#   bin/cube build pi9       build its Linux root, in ~/.hypercube/vm/pi9
+#   bin/cube assemble pi9       build its Linux root, in ~/.hypercube/vm/pi9
 #   bin/cube run pi9 sh      a shell in it, on the working directory
 #   bin/cube print -l pi9    every line of its plan
 #   bin/cube login pi9 forge   keep the Forgejo token on the host

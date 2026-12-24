@@ -7,7 +7,7 @@ The model, Session log, approvals, and credentials stay on the host, and the mac
 
 - DSH 0.3.0-rc.4, or a version the bundle's `engines.dsh` range accepts.
 - A built `hypercube` executable and h9.
-- The `ds9` machine built for the project: `hypercube build ds9` in the project, or `bin/cube build ds9` from the hypercube repository.
+- The `ds9` machine built for the project: `hypercube assemble ds9` in the project, or `bin/cube assemble ds9` from the hypercube repository.
 
 ## Install
 

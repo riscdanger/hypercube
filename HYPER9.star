@@ -5,7 +5,7 @@
 # staticcheck, so that bin/fmt and bin/test run in the machine. Each brings
 # the hosts of its kind: where code is, and Go's.
 #
-#   bin/cube build claude9      builds, last, the layer the steps make,
+#   bin/cube assemble claude9      builds, last, the layer the steps make,
 #                               when they or the harness's layer have
 #                               changed; -f whenever
 #   bin/cube print -l claude9   every line of the machine, under the file

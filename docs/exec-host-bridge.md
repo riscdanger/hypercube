@@ -20,7 +20,7 @@ The h9 machine sees tool code and tool arguments, its filesystem, and the plan's
 ```
 DSH host
   ds9 provider
-    spawns: hypercube run ds9
+    spawns: hypercube ds9 run
       h9 machine
         node /root/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
           project files at /mnt/term/cwd
@@ -31,7 +31,7 @@ DSH host
 
 1. A DSH Session selects the registered host and a directory.
 2. DSH's exec-host registry opens a channel through the provider.
-3. The provider starts `hypercube run ds9` in the project directory with piped standard input and output.
+3. The provider starts `hypercube ds9 run` in the project directory with piped standard input and output.
 4. hypercube starts h9 with its Linux root layer, the project at `/mnt/term/cwd`, and the daemon as the machine's run program.
 5. The registry performs its protocol handshake and sends tool runs to the daemon.
 6. Closing the channel ends the hypercube/h9 process.
@@ -136,7 +136,7 @@ The bundle also carries the display metadata the DSH docs require: `locale/en.js
 
 ### Setup
 
-1. Build the machine with `bin/cube build ds9`.
+1. Build the machine with `bin/cube ds9 assemble`.
 2. Install the DSH bundle from its local directory through **Plugins** > **Add plugin**.
 3. Configure one or more host entries with the hypercube project directories.
 4. Start a Session, choose the host, and choose `/mnt/term/cwd` as its directory.
@@ -243,8 +243,8 @@ Keep the h9 sandbox warning and the experimental DSH exec-host status visible in
 
 Run these in the order that finds integration failures cheapest:
 
-- `bin/cube print -l ds9` for the plan and its sources.
-- `bin/cube build ds9` for the layer.
+- `bin/cube ds9 print -l` for the plan and its sources.
+- `bin/cube ds9 assemble` for the layer.
 - the binary stdio smoke test through h9.
 - the DSH bundle's unit tests for argv, staging, and errors.
 - `bin/test` in hypercube; the new schematic joins the per-schematic plan tests.

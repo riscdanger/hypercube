@@ -4,7 +4,7 @@
 # use. The DSH bundle stages the matching daemon at /root, this project's
 # .hypercube/ds9/home, and starts the machine through hypercube.
 #
-#   bin/cube build ds9
+#   bin/cube assemble ds9
 #   bin/cube print -l ds9
 #   bin/cube login ds9 forge   keep the Forgejo token on the host
 #

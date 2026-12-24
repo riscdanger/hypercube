@@ -166,7 +166,7 @@ func (m *machine) readSecret(name string) (kept, error) {
 	case k.value == "":
 		return kept{}, fmt.Errorf("gopass's %s has no secret on its first line", entry)
 	case k.at == "":
-		return kept{}, fmt.Errorf("gopass's %s has no \"url:\" line, which says where its secret goes: hypercube login %s writes one", entry, m.name)
+		return kept{}, fmt.Errorf("gopass's %s has no \"url:\" line, which says where its secret goes: hypercube %s login writes one", entry, m.name)
 	}
 	if m.shown == nil {
 		m.shown = map[string]kept{}
@@ -238,7 +238,7 @@ func (m *machine) login(name string) error {
 	case len(names) == 0:
 		return fmt.Errorf("%s names no secret: a route's swap does, in a schematic", m.name)
 	case len(names) > 1:
-		return fmt.Errorf("%s names the secrets %s: say which, as in hypercube login %s %s", m.name, strings.Join(names, ", "), m.name, names[0])
+		return fmt.Errorf("%s names the secrets %s: say which, as in hypercube %s login %s", m.name, strings.Join(names, ", "), m.name, names[0])
 	case m.gopass == "":
 		return errors.New("no gopass, which keeps the secrets: install it (https://www.gopass.pw), or set $GOPASS to it")
 	}

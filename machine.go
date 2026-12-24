@@ -387,7 +387,7 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 		return p, err
 	}
 	p = p.From(added)
-	if wants, err := m.projectWants(); err != nil {
+	if wants, _, _, err := m.projectWants(); err != nil {
 		return p, err
 	} else if wants != "" {
 		// After the harness's layer, so over it.
@@ -875,20 +875,20 @@ func (m *machine) prepare() error {
 // harness's layer, or the project's.
 func (m *machine) ready() error {
 	if _, err := os.Stat(m.shared(m.name, stampFile)); err != nil {
-		return fmt.Errorf("%s isn't built: hypercube build %s", m.name, m.name)
+		return fmt.Errorf("%s isn't built: hypercube %s assemble", m.name, m.name)
 	}
-	wants, err := m.projectWants()
+	wants, _, _, err := m.projectWants()
 	if err != nil || wants == "" {
 		return err
 	}
 	project := filepath.Base(m.dir)
 	switch got, err := os.ReadFile(m.vm(projectStamp)); {
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%s's layer on %s isn't built: hypercube build %s", project, m.name, m.name)
+		return fmt.Errorf("%s's layer on %s isn't built: hypercube %s assemble", project, m.name, m.name)
 	case err != nil:
 		return err
 	case string(got) != wants:
-		return fmt.Errorf("%s's layer on %s is older than its %s or %s, or than %s's layer: hypercube build %s", project, m.name, projectCubeFile, buildPlanFile, m.name, m.name)
+		return fmt.Errorf("%s's layer on %s is older than its %s or %s, or than %s's layer: hypercube %s assemble", project, m.name, projectCubeFile, buildPlanFile, m.name, m.name)
 	}
 	return nil
 }

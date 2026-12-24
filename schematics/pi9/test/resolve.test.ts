@@ -72,7 +72,7 @@ it("resolves the machine's project, schematic, directory, program, h9 and daemon
 		h9: "/opt/h9",
 		daemon: path.join(tmp, "daemons", `pi-env-linux-${ARCH}`, "pi-env"),
 	});
-	// $HYPERCUBE_BIN first, then the one bin/cube builds in ~/.hypercube/bin.
+	// $HYPERCUBE_BIN first, then the one bin/cube assembles in ~/.hypercube/bin.
 	process.env.HYPERCUBE_BIN = path.join(tmp, "bin", "hypercube");
 	assert.equal(resolveTarget(stored()).program, process.env.HYPERCUBE_BIN);
 	delete process.env.HYPERCUBE_BIN;
@@ -112,7 +112,7 @@ it("refuses a machine that can't start, saying what is missing", () => {
 	assert.throws(() => resolveTarget(stored({ directory: project })), /no schematics/);
 	assert.throws(() => resolveTarget(stored({ directory: path.join(tmp, "gone") })), /isn't a folder/);
 	rmSync(path.join(home, ".hypercube", "vm", "pi9", "built"));
-	assert.throws(() => resolveTarget(stored()), /isn't built yet: run "hypercube build pi9"/);
+	assert.throws(() => resolveTarget(stored()), /isn't built yet: run "hypercube assemble pi9"/);
 });
 
 it("refuses when Pi Roam here ships no daemon for the machine's Linux", () => {

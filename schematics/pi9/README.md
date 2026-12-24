@@ -33,7 +33,7 @@ The plugin is this directory, `schematics/pi9/` in the hypercube repository: ins
    Add the schematic the machines run:
 
    `schematics/pi9.star` in the hypercube directory gives Alpine plus bash, git, ripgrep and CA certificates; a project
-   adds its own through `HYPER9.star`. Build its layer once: `hypercube build pi9` in the hypercube directory.
+   adds its own through `HYPER9.star`. Build its layer once: `hypercube assemble pi9` in the hypercube directory.
 
 2. In Pi: **Settings → Machines → New → Hypercube machine**. Enter
    - **Project folder**: an absolute path on this device, e.g. `/Users/risc/p/dev/code/autonaut/hypercube`;
@@ -55,7 +55,7 @@ No tools of their own: with Work on a hypercube machine, the coding tools and te
 
 - The plan is the permission system: edit the schematic (or the project's `HYPER9.star`) for more, never the plugin.
 - A machine's project folder is fixed; the machine sees that project at `/mnt/term/cwd` and nothing else of the host.
-- An unbuilt schematic isn't started: `resolveTarget` refuses with `run "hypercube build <schematic>"`, kept as the
+- An unbuilt schematic isn't started: `resolveTarget` refuses with `run "hypercube assemble <schematic>"`, kept as the
   machine's problem.
 - The worker never holds a secret: there are none to hold; credentials belong to the machine's routes, through MANIFOLD.
 

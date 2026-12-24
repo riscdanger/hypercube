@@ -80,7 +80,7 @@ func scratch(t *testing.T, name string) *machine {
 	}
 	linux := cmp.Or(os.Getenv("H9_LINUX"), userShared(baseDir))
 	if _, err := os.Lstat(filepath.Join(linux, "bin", "sh")); err != nil {
-		t.Skipf("no Linux root (%v): set $H9_LINUX to an unpacked one, or bin/cube build %s", err, name)
+		t.Skipf("no Linux root (%v): set $H9_LINUX to an unpacked one, or bin/cube %s assemble", err, name)
 	}
 	// h9 checks a path with its links resolved, and macOS's temporary
 	// directory is behind one.
@@ -138,7 +138,7 @@ func scratch(t *testing.T, name string) *machine {
 }
 
 // userShared returns the path of an entry of the user's own sharedDir, in
-// ~/.hypercube, where bin/cube builds the roots.
+// ~/.hypercube, where bin/cube assembles the roots.
 func userShared(elem ...string) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -151,7 +151,7 @@ func userShared(elem ...string) string {
 // schematic's layer as it is.
 func built(t *testing.T, m *machine) {
 	t.Helper()
-	wants, err := m.projectWants()
+	wants, _, _, err := m.projectWants()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -965,7 +965,7 @@ func TestClaude9(t *testing.T) {
 func TestClaude9Built(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat(userShared("claude9", stampFile)); err != nil {
-		t.Skip("claude9 isn't built: bin/cube build claude9")
+		t.Skip("claude9 isn't built: bin/cube claude9 assemble")
 	}
 	if _, err := net.LookupHost(claudeAPI); err != nil {
 		t.Skipf("the host doesn't resolve %s: %v", claudeAPI, err)
