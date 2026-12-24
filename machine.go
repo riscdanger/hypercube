@@ -62,6 +62,7 @@ const (
 	stampFile     = "built"         // made when a build of layerDir ends well
 	projectDir    = "project"       // the project's layer, built by its HYPER9.star or build.plan
 	projectStamp  = "project.built" // what projectDir was built from
+	imageFile     = "image.json"    // the image's Alpine pin and layer plan hashes
 
 	// The downloads a build keeps for the next, in the user's dataDir:
 	// cacheDir, which every machine that builds a layer mounts at

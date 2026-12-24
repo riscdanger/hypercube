@@ -22,6 +22,7 @@ A command is for a schematic, which is named first: `bin/cube SCHEMATIC COMMAND`
   Then the project's layer, which the `build` steps of the project's `HYPER9.star` make, in the project's `.h9/`: for this repository that is git, Go and the modules `go.mod` names, and `goimports` and `staticcheck`.
   A project's layer is built again when its steps have changed, a module's among them, or the harness's layer has been built again. A comment in `HYPER9.star` changes nothing.
   `-f` builds the layers again, which is how the harness is upgraded, and what to do after a change to a script a step runs.
+  A layer's build writes the full generated build plan it ran to `build.plan` beside its stamp; an assemble writes the image record, `image.json` in the project's `.h9/NAME/`, with the Alpine pin and the harness and project plans' SHA-256 digests.
   A build keeps its downloads in `~/.h9/cube/cache/`, for every project's next: a file `fetch` names, by its hash, Alpine's packages, and Go's modules. A build again downloads what has changed alone.
   Before a build, `go` on the host's `$PATH` builds `cubetool` from `cmd/cubetool` for the machines' Linux, in `~/.h9/cube/vm/tools/`: a layer every build's root has, read-only, which runs the steps shell would say poorly.
 - `bin/cube claude run` starts the schematic's machine on the working directory: h9 on the plan `schematics/claude.star` makes, with the project's lines, which runs `claude`.
@@ -170,8 +171,8 @@ No file holds every module's: a module for another kind of work, `ruby.star`, br
 - `build.go`, `untar.go`: the Linux roots, built in `~/.h9/cube/vm/`.
 - `modules/`: the Starlark modules compiled into hypercube; a module not compiled in is read from here at run time.
 - `plan_test.go`: what the plans allow and refuse, checked in real machines: on a scratch copy of this repository, and on projects apart from it.
-- `~/.h9/cube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude/layer`, with `claude/built`, made when a build ends well. `tools`, the layer `cubetool` is in. `~/.h9/cube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.h9/cube/empty/` is the empty tree a home is hung under in `#L`. `~/.h9/cube/bin/` holds the program `bin/cube` builds.
-- `.h9/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/home/cube`; `project`, the project's layer; and `project.built`, what that layer was built from.
+- `~/.h9/cube/vm/`, every project's: `alpine`, the base root every machine shares, and for each schematic its layer, `claude/layer`, with `claude/built`, made when a build ends well, and `claude/build.plan`, the full plan that built it. `tools`, the layer `cubetool` is in. `~/.h9/cube/cache/`, every build's downloads, one directory to a `cache(name)`, which the user can empty. `~/.h9/cube/empty/` is the empty tree a home is hung under in `#L`. `~/.h9/cube/bin/` holds the program `bin/cube` builds.
+- `.h9/` (ignored by git) in a project, this one too, under each schematic's name: `home`, the machine's `/home/cube`; `project`, the project's layer; `project.built`, what that layer was built from; `build.plan`, the full plan that built it; and `image.json`, the image record.
   A `.h9/` hypercube makes ignores itself in git.
 
 ## Inside the machine

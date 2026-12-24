@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -146,7 +147,10 @@ func (m *machine) build(ctx context.Context, force bool) error {
 	if err := m.buildLayer(ctx, force); err != nil {
 		return err
 	}
-	return m.buildProject(ctx, force)
+	if err := m.buildProject(ctx, force); err != nil {
+		return err
+	}
+	return m.writeImage()
 }
 
 // buildBase makes baseDir, the root every schematic shares, from Alpine's
@@ -222,9 +226,24 @@ func fetch(ctx context.Context, url, sum string) ([]byte, error) {
 // built from nothing.
 func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	r := m.report()
-	stamp, layer := m.shared(m.name, stampFile), m.shared(m.name, layerDir)
+	stamp, layer, plan := m.shared(m.name, stampFile), m.shared(m.name, layerDir), m.shared(m.name, buildPlanFile)
 	if data, err := os.ReadFile(stamp); err == nil && !force {
 		when, sum := splitStamp(string(data))
+		if _, err := os.Stat(plan); errors.Is(err, fs.ErrNotExist) {
+			p, err := m.buildPlan()
+			if err != nil {
+				return err
+			}
+			text, err := p.ToPlan()
+			if err != nil {
+				return err
+			}
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(text))) == sum {
+				if err := writePlan(plan, text); err != nil {
+					return err
+				}
+			}
+		}
 		detail := r.dim("built " + clock(when))
 		if sum != "" {
 			detail = "plan " + r.hash(sum) + "  " + detail
@@ -247,7 +266,7 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 		return err
 	}
 	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
-	cmd, err := m.buildCommand(ctx)
+	cmd, err := m.planned(ctx, m.top, p)
 	if err != nil {
 		return err
 	}
@@ -261,8 +280,17 @@ func (m *machine) buildLayer(ctx context.Context, force bool) error {
 	if err := empty(stamp, layer); err != nil {
 		return err
 	}
+	if err := os.Remove(m.vm(imageFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(plan); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	r.say("build", ansiYellow, m.name, "plan "+r.hash(sum))
 	if err := finish(cmd); err != nil {
+		return err
+	}
+	if err := writePlan(plan, text); err != nil {
 		return err
 	}
 	// To the nanosecond: a project's layer is built on this one, and no
@@ -418,8 +446,21 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if _, hsum := splitStamp(harness); hsum != "" {
 		on = "  " + r.dim("on ") + r.hash(hsum)
 	}
-	stamp := m.vm(projectStamp)
+	stamp, plan := m.vm(projectStamp), m.vm(buildPlanFile)
 	if got, err := os.ReadFile(stamp); err == nil && string(got) == wants && !force {
+		if _, err := os.Stat(plan); errors.Is(err, fs.ErrNotExist) {
+			p, err := m.projectPlan()
+			if err != nil {
+				return err
+			}
+			text, err := p.ToPlan()
+			if err != nil {
+				return err
+			}
+			if err := writePlan(plan, text); err != nil {
+				return err
+			}
+		}
 		r.say("ok", ansiBlue, name, "plan "+r.hash(sum)+on)
 		return nil
 	}
@@ -441,12 +482,29 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	if err := empty(stamp, m.vm(projectDir)); err != nil {
 		return err
 	}
+	if err := os.Remove(m.vm(imageFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(plan); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	r.say("build", ansiYellow, name, "plan "+r.hash(sum)+on)
-	cmd, err := m.projectCommand(ctx)
+	p, err := m.projectPlan()
+	if err != nil {
+		return err
+	}
+	text, err := p.ToPlan()
+	if err != nil {
+		return err
+	}
+	cmd, err := m.planned(ctx, m.dir, p)
 	if err != nil {
 		return err
 	}
 	if err := finish(cmd); err != nil {
+		return err
+	}
+	if err := writePlan(plan, text); err != nil {
 		return err
 	}
 	if err := os.WriteFile(stamp, []byte(wants), 0o644); err != nil {
@@ -456,12 +514,85 @@ func (m *machine) buildProject(ctx context.Context, force bool) error {
 	return nil
 }
 
-// projectCommand returns h9 on projectPlan, running prog in place of the
-// project's run line for its build when there is one.
-func (m *machine) projectCommand(ctx context.Context, prog ...string) (*exec.Cmd, error) {
-	p, err := m.projectPlan()
-	if err != nil {
-		return nil, err
+// writePlan writes the generated build plan beside the stamp it built.
+func writePlan(file, text string) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
 	}
-	return m.planned(ctx, m.dir, p, program(prog)...)
+	return os.WriteFile(file, []byte(text), 0o644)
+}
+
+// hashFile returns the SHA-256 digest of a plan file as hex.
+func hashFile(file string) (string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// An image record names what an assembled image is made of: the Alpine pin,
+// and the harness and project layers' plan files and SHA-256 digests.
+type imageRecord struct {
+	Schematic string      `json:"schematic"`
+	Alpine    imageAlpine `json:"alpine"`
+	Harness   imageLayer  `json:"harness"`
+	Project   *imageLayer `json:"project,omitempty"`
+}
+
+type imageAlpine struct {
+	Version string `json:"version"`
+	Arch    string `json:"arch"`
+	SHA256  string `json:"sha256"`
+}
+
+type imageLayer struct {
+	PlanSHA256 string `json:"plan_sha256"`
+	PlanFile   string `json:"plan_file"`
+}
+
+// writeImage writes the current image's record in the project's data.
+func (m *machine) writeImage() error {
+	pin, ok := alpineRoots[runtime.GOARCH]
+	if !ok {
+		return fmt.Errorf("no pinned root for %s", runtime.GOARCH)
+	}
+	rec := imageRecord{
+		Schematic: m.name,
+		Alpine:    imageAlpine{Version: alpineVersion, Arch: pin.arch, SHA256: pin.sha256},
+	}
+	harnessPlan := m.shared(m.name, buildPlanFile)
+	sum, err := hashFile(harnessPlan)
+	if err != nil {
+		return fmt.Errorf("the build plan of %s: %w; run hypercube %s assemble -f", m.name, err, m.name)
+	}
+	stamp, err := os.ReadFile(m.shared(m.name, stampFile))
+	if err != nil {
+		return err
+	}
+	if _, stamped := splitStamp(string(stamp)); stamped != "" && stamped != sum {
+		return fmt.Errorf("the build plan of %s does not match its stamp; run hypercube %s assemble -f", m.name, m.name)
+	}
+	rec.Harness = imageLayer{PlanSHA256: sum, PlanFile: harnessPlan}
+	wants, _, _, err := m.projectWants()
+	if err != nil {
+		return err
+	}
+	if wants != "" {
+		projectPlan := m.vm(buildPlanFile)
+		sum, err := hashFile(projectPlan)
+		if err != nil {
+			return fmt.Errorf("the build plan of %s for this project: %w; run hypercube %s assemble -f", m.name, err, m.name)
+		}
+		rec.Project = &imageLayer{PlanSHA256: sum, PlanFile: projectPlan}
+	}
+	if err := m.prepare(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(m.vm(imageFile), append(data, '\n'), 0o644)
 }

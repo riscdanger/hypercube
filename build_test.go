@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -157,6 +158,25 @@ echo run >> runs
 	build(false, 2, false) // so it builds again, from an empty layer
 	build(false, 2, false) // built: nothing to do
 	build(true, 3, false)  // again, under force
+	planFile := m.shared("x9", buildPlanFile)
+	p, err := m.buildPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPlan, err := p.ToPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(planFile); err != nil || string(got) != wantPlan {
+		t.Errorf("the built layer's plan holds %q, %v", got, err)
+	}
+	if err := os.Remove(planFile); err != nil {
+		t.Fatal(err)
+	}
+	build(false, 3, false) // a cache hit writes the missing plan
+	if got, err := os.ReadFile(planFile); err != nil || string(got) != wantPlan {
+		t.Errorf("the cached layer's plan holds %q, %v", got, err)
+	}
 	if data, err := os.ReadFile(filepath.Join(m.shared("x9", layerDir), "file")); err != nil || string(data) != "built\n" {
 		t.Errorf("the layer's file holds %q, %v", data, err)
 	}
@@ -226,6 +246,25 @@ echo run >> runs
 	harness("2026-06-01T00:00:00Z")
 	build(false, 4, false) // another build of the schematic's layer
 	build(true, 5, false)  // and under force
+	planFile := m.vm(buildPlanFile)
+	p, err := m.projectPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPlan, err := p.ToPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(planFile); err != nil || string(got) != wantPlan {
+		t.Errorf("the built project's plan holds %q, %v", got, err)
+	}
+	if err := os.Remove(planFile); err != nil {
+		t.Fatal(err)
+	}
+	build(false, 5, false) // a cache hit writes the missing plan
+	if got, err := os.ReadFile(planFile); err != nil || string(got) != wantPlan {
+		t.Errorf("the cached project's plan holds %q, %v", got, err)
+	}
 	if data, err := os.ReadFile(filepath.Join(m.vm(projectDir), "file")); err != nil || string(data) != "built\n" {
 		t.Errorf("the layer's file holds %q, %v", data, err)
 	}
@@ -234,6 +273,107 @@ echo run >> runs
 	}
 	if isDir(m.shared("x9", projectDir)) {
 		t.Errorf("the project's layer is in hypercube's directory")
+	}
+}
+
+// An assembled image records the Alpine pin and the full plans and hashes
+// of the harness and project layers.
+func TestImageRecord(t *testing.T) {
+	data, project := t.TempDir(), t.TempDir()
+	m := &machine{data: data, dir: project, name: "x9", env: func(string) string { return "" }}
+
+	harnessPlan := m.shared("x9", buildPlanFile)
+	writeFile(t, harnessPlan, "run harness\n", 0o644)
+	harnessSum, err := hashFile(harnessPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, m.shared("x9", stampFile), "2026-01-01T00:00:00Z "+harnessSum+"\n", 0o644)
+	writeFile(t, filepath.Join(project, buildPlanFile), "run sh\n", 0o644)
+	projectPlan := m.vm(buildPlanFile)
+	writeFile(t, projectPlan, "run project\n", 0o644)
+	projectSum, err := hashFile(projectPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.writeImage(); err != nil {
+		t.Fatal(err)
+	}
+	file := m.vm(imageFile)
+	got, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record imageRecord
+	if err := json.Unmarshal(got, &record); err != nil {
+		t.Fatal(err)
+	}
+	pin := alpineRoots[runtime.GOARCH]
+	if want := (imageAlpine{Version: alpineVersion, Arch: pin.arch, SHA256: pin.sha256}); record.Alpine != want {
+		t.Errorf("the image record's Alpine is %+v, not %+v", record.Alpine, want)
+	}
+	if record.Schematic != "x9" {
+		t.Errorf("the image record is for %q", record.Schematic)
+	}
+	if want := (imageLayer{PlanSHA256: harnessSum, PlanFile: harnessPlan}); record.Harness != want {
+		t.Errorf("the image record's harness is %+v, not %+v", record.Harness, want)
+	}
+	if record.Project == nil || *record.Project != (imageLayer{PlanSHA256: projectSum, PlanFile: projectPlan}) {
+		t.Errorf("the image record's project is %+v, not %+v", record.Project, imageLayer{PlanSHA256: projectSum, PlanFile: projectPlan})
+	}
+
+	if err := os.Remove(filepath.Join(project, buildPlanFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeImage(); err != nil {
+		t.Fatal(err)
+	}
+	got, err = os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record = imageRecord{}
+	if err := json.Unmarshal(got, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Project != nil {
+		t.Errorf("the image record still names a project layer: %+v", record.Project)
+	}
+}
+
+// assemble writes the image record after building the harness layer.
+func TestBuildImage(t *testing.T) {
+	dir := top(t, "x9", "", "")
+	writeFile(t, filepath.Join(dir, schematicsDir, "x9", buildPlanFile), "run sh\n", 0o644)
+	h9 := filepath.Join(dir, "h9")
+	writeFile(t, h9, `#!/bin/sh
+[ "$1 $2" = "--plan /dev/fd/3" ] || exit 2
+cat <&3 >/dev/null
+`, 0o755)
+	project := t.TempDir()
+	var said bytes.Buffer
+	m := &machine{h9: h9, top: dir, src: repoDir(t), data: t.TempDir(), dir: project, name: "x9",
+		env: func(string) string { return "" }, stdout: &said, stderr: &said}
+	if err := os.MkdirAll(m.shared(baseDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.build(context.Background(), false); err != nil {
+		t.Fatalf("assemble: %v\n%s", err, &said)
+	}
+	data, err := os.ReadFile(m.vm(imageFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record imageRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Schematic != "x9" || record.Project != nil {
+		t.Errorf("the image record is %+v", record)
+	}
+	if _, err := os.Stat(m.shared("x9", buildPlanFile)); err != nil {
+		t.Errorf("the built layer's plan is missing: %v", err)
 	}
 }
 
