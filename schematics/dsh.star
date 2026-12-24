@@ -6,15 +6,11 @@
 #
 #   bin/cube dsh assemble
 #   bin/cube dsh print -l
-#   bin/cube dsh login forge   keep the Forgejo token on the host
 #
-# The machine has no network of its own beyond its forge route, which adds
-# quorum.dev for Go's module metadata. A project's cube adds further hosts.
+# The machine has no network of its own. A project's cube adds hosts.
 
 hyper9(
     run = ["node", "/home/cube/dsh-daemon.js", "serve", "--stdio", "--ripgrep", "/usr/bin/rg"],
-
-    routes = [forgejo("https://git.assembly.forum", private = ["quorum.dev"])],  # TEMP: private projects
 
     build = [
         # Node 24 for the daemon; bash and git for the tools the agent runs;

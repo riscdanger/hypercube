@@ -1,13 +1,12 @@
 # forgejo.star: a Forgejo Git host for private repositories and the Go
 # modules among them, through MANIFOLD, with a token kept in gopass.
 #
-#   hyper9(routes = [forgejo("https://git.assembly.forum", private = ["quorum.dev"])])
+#   hyper9(routes = [forgejo("https://git.example.com", private = ["go.example.com"])])
 #
-# This is temporary while the projects are private: the one route entry in
-# a schematic is what to remove when they are public. The helper owns the
-# route's secret, named by name, so `hypercube login <schematic> NAME`
-# keeps its token. Only a schematic can include the route; a project's cube
-# cannot name the secret.
+# Use it in a schematic whose repositories are private; public schematics do
+# not include it. The helper owns the route's secret, named by name, so
+# `hypercube login <schematic> NAME` keeps its token. Only a schematic can
+# include the route; a project's cube cannot name the secret.
 #
 # private are the Go module path prefixes fetched directly, not through a
 # public proxy: they become GOPRIVATE and hosts the machine and its builds

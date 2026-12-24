@@ -3,7 +3,6 @@
 #   bin/cube pi assemble       build its Linux root, in ~/.h9/cube/vm/pi
 #   bin/cube pi run sh      a shell in it, on the working directory
 #   bin/cube pi print -l    every line of its plan
-#   bin/cube pi login forge   keep the Forgejo token on the host
 #
 # The Pi Roam plugin autonaut.hypercube starts this schematic with its own
 # program in place of the run line: pi-env's daemon for Linux, staged at
@@ -17,7 +16,6 @@ hyper9(
     run = ["sh"],
     memory = "4G",
     git_identity = True,
-    routes = [forgejo("https://git.assembly.forum", private = ["quorum.dev"])],  # TEMP: private projects
     build = [
         # bash for the shell agents' commands run in; git and ripgrep for
         # what they read a repository with; CA certificates for HTTPS.
