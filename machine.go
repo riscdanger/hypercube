@@ -40,10 +40,11 @@ import (
 
 const (
 	schematicsDir   = "schematics"
-	modulesDir      = "modules"     // the Starlark a schematic or a project loads
-	planFile        = "AGENTS.plan" // a schematic's machine, and what a project adds to it
-	buildPlanFile   = "build.plan"  // the machine that builds a layer, and what a project adds to its own
-	credentialsFile = "credentials" // the host's variables a schematic's machine gets
+	schematicsEnv   = "HYPERCUBE_SCHEMATICS" // another schematics directory to search
+	modulesDir      = "modules"              // the Starlark a schematic or a project loads
+	planFile        = "AGENTS.plan"          // a schematic's machine, and what a project adds to it
+	buildPlanFile   = "build.plan"           // the machine that builds a layer, and what a project adds to its own
+	credentialsFile = "credentials"          // the host's variables a schematic's machine gets
 
 	// The Linux roots. Those every project shares are in the vm/ of the
 	// user's dataDir, ~/.h9/cube: baseDir, for every machine, and under
@@ -152,10 +153,10 @@ func isDir(name string) bool {
 	return err == nil && info.IsDir()
 }
 
-// schematics returns the names of the schematics in top, in order: each
-// NAME.star of schematics/, and each directory there with an AGENTS.plan.
-func schematics(top string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(top, schematicsDir))
+// schematicsIn returns the names of the schematics in dir, in order: each
+// NAME.star, and each directory there with an AGENTS.plan.
+func schematicsIn(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +164,7 @@ func schematics(top string) ([]string, error) {
 	for _, e := range entries {
 		if name, ok := strings.CutSuffix(e.Name(), cubeExt); ok && name != "" && !e.IsDir() {
 			names = append(names, name)
-		} else if _, err := os.Stat(filepath.Join(top, schematicsDir, e.Name(), planFile)); err == nil {
+		} else if _, err := os.Stat(filepath.Join(dir, e.Name(), planFile)); err == nil {
 			names = append(names, e.Name())
 		}
 	}
@@ -172,8 +173,51 @@ func schematics(top string) ([]string, error) {
 	return slices.Compact(names), nil
 }
 
-// checkSchematic reports whether name is a schematic in top.
-func checkSchematic(top, name string) error {
+// schematics returns the names of the schematics in top, in order: each
+// NAME.star of schematics/, and each directory there with an AGENTS.plan.
+func schematics(top string) ([]string, error) {
+	return schematicsIn(filepath.Join(top, schematicsDir))
+}
+
+// schematicDirs returns the directories of schematics to search: top's,
+// and the one $HYPERCUBE_SCHEMATICS names, when set.
+func schematicDirs(top string) ([]string, error) {
+	dirs := []string{filepath.Join(top, schematicsDir)}
+	extra := os.Getenv(schematicsEnv)
+	if extra == "" {
+		return dirs, nil
+	}
+	dir, err := filepath.Abs(extra)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s is %s: %w", schematicsEnv, dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is %s, which is not a directory", schematicsEnv, dir)
+	}
+	if filepath.Clean(dir) != filepath.Clean(dirs[0]) {
+		dirs = append(dirs, dir)
+	}
+	return dirs, nil
+}
+
+// isSchematic reports whether dir has a schematic called name.
+func isSchematic(dir, name string) bool {
+	if info, err := os.Stat(filepath.Join(dir, name+cubeExt)); err == nil && !info.IsDir() {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, name, planFile))
+	return err == nil
+}
+
+// checkSchematicName reports whether name can be a schematic's name.
+func checkSchematicName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("%q is not a schematic's name", name)
+	}
 	// A schematic's roots are in the directory of sharedDir by its name.
 	if name == baseDir {
 		return fmt.Errorf("no schematic can be named %q: %s%s is the Linux root they share", name, sharedRoots, baseDir)
@@ -182,16 +226,49 @@ func checkSchematic(top, name string) error {
 		// A project in the home directory has this for its own.
 		return fmt.Errorf("no schematic can be named %q: ~/%s is the user's data directory", name, userDataDir)
 	}
-	names, err := schematics(top)
+	return nil
+}
+
+// findSchematic returns the directory that holds the schematic called name:
+// top's schematics/, or the one $HYPERCUBE_SCHEMATICS names.
+func findSchematic(top, name string) (string, error) {
+	if err := checkSchematicName(name); err != nil {
+		return "", err
+	}
+	dirs, err := schematicDirs(top)
 	if err != nil {
-		return err
+		return "", err
 	}
-	for _, n := range names {
-		if n == name {
-			return nil
+	var found, names []string
+	for _, dir := range dirs {
+		if isSchematic(dir, name) {
+			found = append(found, dir)
 		}
+		list, err := schematicsIn(dir)
+		if err != nil {
+			return "", err
+		}
+		names = append(names, list...)
 	}
-	return fmt.Errorf("no schematic %q: %s/ has %s", name, schematicsDir, strings.Join(names, ", "))
+	slices.Sort(names)
+	names = slices.Compact(names)
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		if len(dirs) == 1 {
+			return "", fmt.Errorf("no schematic %q: %s/ has %s", name, schematicsDir, strings.Join(names, ", "))
+		}
+		return "", fmt.Errorf("no schematic %q: %s/ and %s have %s", name, schematicsDir, dirs[1], strings.Join(names, ", "))
+	default:
+		return "", fmt.Errorf("schematic %q is in both %s and %s", name, found[0], found[1])
+	}
+}
+
+// checkSchematic reports whether name is a schematic.
+func checkSchematic(top, name string) error {
+	_, err := findSchematic(top, name)
+	return err
 }
 
 // A machine is h9 on the plans of a schematic, for a project.
@@ -199,6 +276,9 @@ type machine struct {
 	h9 string // the h9 binary
 	// top is hypercube's directory: it holds schematics/ and modules/.
 	top string
+	// schematics is where this machine's schematic is: top/schematics, or
+	// the directory $HYPERCUBE_SCHEMATICS names for it.
+	schematics string
 	// src holds hypercube's Go sources, which build cubetool: top, when "".
 	src string
 	// data is the user's dataDir, ~/.h9/cube: in its sharedDir, the
@@ -236,9 +316,27 @@ type machine struct {
 	shown  map[string]kept
 }
 
+// schematicDir returns the directory of the schematics this machine reads.
+func (m *machine) schematicDir() string {
+	if m.schematics != "" {
+		return m.schematics
+	}
+	return filepath.Join(m.top, schematicsDir)
+}
+
+// schematicCwd returns the directory the schematic's build runs in: the
+// host path of its schematics directory.
+func (m *machine) schematicCwd() string {
+	dir := m.schematicDir()
+	if filepath.Clean(dir) == filepath.Clean(filepath.Join(m.top, schematicsDir)) {
+		return "./" + schematicsDir
+	}
+	return dir
+}
+
 // file returns the path of a file of a schematic that is a directory.
 func (m *machine) file(name string) string {
-	return filepath.Join(m.top, schematicsDir, m.name, name)
+	return filepath.Join(m.schematicDir(), m.name, name)
 }
 
 // shared returns the path of an entry of the user's sharedDir: a root

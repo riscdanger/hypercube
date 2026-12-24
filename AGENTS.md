@@ -53,6 +53,7 @@ A command is for a schematic, which is named first: `bin/cube SCHEMATIC COMMAND`
   The plan tests start real machines, so they skip without h9 or without a Linux root: `$H9_LINUX`, an unpacked root with a shell, else the built `~/.h9/cube/vm/alpine`.
 - `bin/fmt` runs `go mod tidy` and `goimports` on named paths, since `.h9/` holds the sources of Go and of modules once this project's layer is built.
 - h9 is `$H9`, else `h9` on `$PATH`.
+- `$HYPERCUBE_SCHEMATICS`, when set, names another directory of schematics to search; a schematic found there builds from that directory.
 - gopass is `$GOPASS`, else `gopass` on `$PATH`. A host with neither keeps no secret, and its machines are as they are without one.
 
 ## Cubes

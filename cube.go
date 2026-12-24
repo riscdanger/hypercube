@@ -423,7 +423,7 @@ func (m *machine) cube() (*cube, error) {
 	if m.evaluated != nil {
 		return m.evaluated, nil
 	}
-	src, err := os.ReadFile(filepath.Join(m.top, cubeFile(m.name)))
+	src, err := os.ReadFile(filepath.Join(m.schematicDir(), m.name+cubeExt))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -434,7 +434,7 @@ func (m *machine) cube() (*cube, error) {
 		return nil, fmt.Errorf("%s is both %s and %s: it is one or the other",
 			m.name, cubeFile(m.name), path.Join(schematicsDir, m.name, planFile))
 	}
-	m.evaluated, err = evalCube(m.name, src, m.modules())
+	m.evaluated, err = evalCube(m.name, src, m.modules(), m.schematicCwd())
 	return m.evaluated, err
 }
 
@@ -468,11 +468,15 @@ func (m *machine) modules() fs.FS {
 }
 
 // evalCube runs the cubeFile of the schematic called name, with modules
-// to load from.
-func evalCube(name string, src []byte, modules fs.FS) (*cube, error) {
+// to load from and the directory its build runs in.
+func evalCube(name string, src []byte, modules fs.FS, cwd ...string) (*cube, error) {
 	file := cubeFile(name)
+	dir := "./" + schematicsDir
+	if len(cwd) > 0 && cwd[0] != "" {
+		dir = cwd[0]
+	}
 	return evalStarlark(file, src, modules, cubeArgs, func(parts []*spec) (*cube, error) {
-		return newCube(name, file, parts)
+		return newCube(name, file, parts, dir)
 	})
 }
 
@@ -894,7 +898,7 @@ func buildRun(b plans.Builder, file string, parts []*spec, allowed ...string) pl
 
 // newCube is the plans of the schematic called name, from its parts: its
 // lines from file and its layers' modules, and the rest from hypercube.
-func newCube(name, file string, parts []*spec) (*cube, error) {
+func newCube(name, file string, parts []*spec, cwd string) (*cube, error) {
 	c := &cube{layered: true, readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts), port: portOf(parts)}
 	for _, s := range parts {
 		c.credentials = append(c.credentials, s.credentials...)
@@ -946,7 +950,7 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 		Dir(base, "#L", plans.RO).
 		Dir(sharedRoots+toolsDir, "#L", plans.RO).
 		Dir(harness, "#L", plans.Up).
-		Cwd("./"+schematicsDir, plans.RO).
+		Cwd(cwd, plans.RO).
 		Dir(sharedCache, "/mnt/cache", plans.RW).
 		Bind("/mnt/cache", "#L"+cacheMount, "c").
 		Net("outbound").

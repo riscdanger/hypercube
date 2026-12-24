@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"autonaut.tools/hypercube/manifold"
+	"autonaut.tools/hypercube/plans"
 )
 
 // top returns a directory with a schematic named name: its AGENTS.plan
@@ -395,6 +396,61 @@ func TestPort(t *testing.T) {
 	m.listenPort = 7000
 	if got := text(false); !strings.Contains(got, "\nenv PORT=7000\n") || !strings.Contains(got, "\n# hypercube, net-listen\n") || strings.Contains(got, "PORT=9000") {
 		t.Errorf("--net-listen does not replace the cube's port:\n%s", got)
+	}
+}
+
+// A schematic in $HYPERCUBE_SCHEMATICS is read and built there.
+func TestExtraSchematic(t *testing.T) {
+	top := top(t, "x9", "run sh\n", "")
+	extra := filepath.Join(t.TempDir(), schematicsDir)
+	writeFile(t, filepath.Join(extra, "y9.star"), `hyper9(run = ["sh"])`, 0o644)
+	t.Setenv(schematicsEnv, extra)
+	if err := checkSchematic(top, "y9"); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := findSchematic(top, "y9")
+	if err != nil || dir != extra {
+		t.Fatalf("findSchematic = %q, %v, want %q", dir, err, extra)
+	}
+
+	writeFile(t, filepath.Join(top, schematicsDir, "y9.star"), `hyper9(run = ["sh"])`, 0o644)
+	if _, err := findSchematic(top, "y9"); err == nil || !strings.Contains(err.Error(), "both") {
+		t.Errorf("a schematic in both places: %v", err)
+	}
+	if err := os.Remove(filepath.Join(top, schematicsDir, "y9.star")); err != nil {
+		t.Fatal(err)
+	}
+
+	project := t.TempDir()
+	m := &machine{h9: "h9", top: top, schematics: extra, data: t.TempDir(), dir: project, hostHome: t.TempDir(), name: "y9",
+		env: func(string) string { return "" }}
+	c, err := m.cube()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := m.file("note"), filepath.Join(extra, "y9", "note"); got != want {
+		t.Errorf("the schematic's file is %s, not %s", got, want)
+	}
+	build, err := c.build.ToPlan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\ncwd " + plans.Quote(extra) + " ro\n"; !strings.Contains(build, want) {
+		t.Errorf("the build does not run in %s:\n%s", extra, build)
+	}
+
+	h9 := filepath.Join(t.TempDir(), "h9")
+	writeFile(t, h9, "", 0o755)
+	t.Setenv("H9", h9)
+	t.Setenv("HYPERCUBE", top)
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(project)
+	h, err := hostMachine("y9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.top != top || h.schematics != extra {
+		t.Errorf("hostMachine has top %s and schematics %s, want %s and %s", h.top, h.schematics, top, extra)
 	}
 }
 

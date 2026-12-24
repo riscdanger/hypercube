@@ -45,7 +45,8 @@ schematic's.
 A binary built for a schematic runs it for every argument: see bin/build.
 
 h9 is $H9, else h9 on $PATH. hypercube's directory is $HYPERCUBE, else the one
-the program is in, else the working directory or one above it.`,
+the program is in, else the working directory or one above it.
+$HYPERCUBE_SCHEMATICS names another directory of schematics to search.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		// A schematic and no command.
@@ -289,7 +290,8 @@ func hostMachine(name string) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkSchematic(top, name); err != nil {
+	schematics, err := findSchematic(top, name)
+	if err != nil {
 		return nil, err
 	}
 	dir, err := os.Getwd()
@@ -300,5 +302,5 @@ func hostMachine(name string) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &machine{h9: h9, top: top, data: userDataAt(home), dir: dir, hostHome: home, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, gopass: gopassBinary()}, nil
+	return &machine{h9: h9, top: top, schematics: schematics, data: userDataAt(home), dir: dir, hostHome: home, name: name, env: os.Getenv, stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, gopass: gopassBinary()}, nil
 }
