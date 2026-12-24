@@ -129,14 +129,16 @@ or build.plan makes, when it has one.`,
 // editFlag lets the machine change what the next one is made from: see
 // machine.guarded.
 const (
-	editFlag  = "edit"
-	editUsage = "let the machine change HYPER9.star, AGENTS.plan, build.plan, and hypercube's schematics/ and modules/ in this directory"
+	editFlag       = "edit"
+	editUsage      = "let the machine change HYPER9.star, AGENTS.plan, build.plan, and hypercube's schematics/ and modules/ in this directory"
+	netListenUsage = "listen on PORT for this run, overriding the cube's port; sets PORT, and h9 allows every listener port"
 )
 
 func runCommand(name *string) *cobra.Command {
 	var edit bool
+	var listen int
 	cmd := &cobra.Command{
-		Use:   "run [--edit] [program args...]",
+		Use:   "run [--edit] [--net-listen PORT] [program args...]",
 		Short: "Start the schematic's machine on this directory",
 		Long: `Starts the schematic's machine on this directory. A program here replaces the
 plan's run line.
@@ -145,13 +147,18 @@ The machine can't change what the next machine is made from: this directory's
 HYPER9.star, AGENTS.plan and build.plan, and when hypercube's directory is
 in it, its schematics/ and modules/. --edit lets it.`,
 		Args: schematic(name, cobra.ArbitraryArgs),
-		RunE: func(_ *cobra.Command, args []string) error {
-			return start(*name, edit, args...)
+		RunE: func(cmd *cobra.Command, args []string) error {
+			port, err := netListenPort(cmd, listen)
+			if err != nil {
+				return err
+			}
+			return start(*name, edit, port, args...)
 		},
 	}
 	// What follows the program's name is the program's, flags and all.
 	cmd.Flags().SetInterspersed(false)
 	cmd.Flags().BoolVar(&edit, editFlag, false, editUsage)
+	cmd.Flags().IntVar(&listen, "net-listen", 0, netListenUsage)
 	return cmd
 }
 
@@ -161,28 +168,47 @@ const shellProgram = "sh"
 
 func shellCommand(name *string) *cobra.Command {
 	var edit bool
+	var listen int
 	cmd := &cobra.Command{
-		Use:   "shell [--edit]",
+		Use:   "shell [--edit] [--net-listen PORT]",
 		Short: "Start the schematic's machine on this directory, with a shell in the harness's place",
 		Long: `Starts the schematic's machine on this directory, as run does, with a shell
 in place of the plan's run line: run ` + shellProgram + `.`,
 		Args: schematic(name, cobra.NoArgs),
-		RunE: func(*cobra.Command, []string) error {
-			return start(*name, edit, shellProgram)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			port, err := netListenPort(cmd, listen)
+			if err != nil {
+				return err
+			}
+			return start(*name, edit, port, shellProgram)
 		},
 	}
 	cmd.Flags().BoolVar(&edit, editFlag, false, editUsage)
+	cmd.Flags().IntVar(&listen, "net-listen", 0, netListenUsage)
 	return cmd
 }
 
+// netListenPort returns the port --net-listen names, or 0 when it is not set.
+func netListenPort(cmd *cobra.Command, port int) (int, error) {
+	if !cmd.Flags().Changed("net-listen") {
+		return 0, nil
+	}
+	if port < 1 || port > 65535 {
+		return 0, fmt.Errorf("--net-listen: %d is not a port, 1 to 65535", port)
+	}
+	return port, nil
+}
+
 // start runs the machine of the schematic called name on the working
-// directory, with program, if any, in place of its plan's run line.
-func start(name string, edit bool, program ...string) error {
+// directory, with program, if any, in place of its plan's run line and
+// listen as its port, when nonzero.
+func start(name string, edit bool, listen int, program ...string) error {
 	m, err := hostMachine(name)
 	if err != nil {
 		return err
 	}
 	m.edit = edit
+	m.listenPort = listen
 	// The terminal sends an interrupt to this program as well as to h9,
 	// and it is h9's to act on. Notify, not Ignore: a child inherits an
 	// ignored signal as ignored.

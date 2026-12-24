@@ -27,7 +27,9 @@ A command is for a schematic, which is named first: `bin/cube SCHEMATIC COMMAND`
   Before a build, `go` on the host's `$PATH` builds `cubetool` from `cmd/cubetool` for the machines' Linux, in `~/.h9/cube/vm/tools/`: a layer every build's root has, read-only, which runs the steps shell would say poorly.
 - `bin/cube claude run` starts the schematic's machine on the working directory: h9 on the plan `schematics/claude.star` makes, with the project's lines, which runs `claude`.
   Arguments after `run` replace the plan's `run` line: `bin/cube claude run claude -p 'say hi'`, `bin/cube claude run sh`.
+  `--net-listen PORT`, before any program, overrides the cube's port for this run: it sets `PORT` and enables h9 listeners. h9 cannot limit listeners to that port.
   `bin/cube claude shell` is that last: the machine, with a shell in the harness's place.
+  It takes the same `--edit` and `--net-listen` flags.
   A machine with routes has MANIFOLD beside it, in the same program, from its start to its end.
   `--edit`, after `run` or `shell`, lets the machine change what the next one is made from: the project's `HYPER9.star`, `AGENTS.plan` and `build.plan`, and `schematics/` and `modules/` when hypercube's directory is in the project, as in this repository. Without it they are read-only, and where they aren't, the machine can't make them.
 - `bin/cube claude print` prints the machine's plan with every default spelled out, and what h9 builds from it. `--edit` prints it as `run --edit` starts it.
@@ -58,10 +60,11 @@ A schematic is a cube in [Starlark](https://github.com/google/starlark-go/blob/m
 It calls `hyper9` once, with arguments by name:
 
 - `run`: the program and its arguments, which the call or one of its layers has to give.
-- `net`: the hosts the machine reaches, `"example.com"` for its HTTPS port, `"*.example.com"` for every name under it, or an h9 pattern, `"tcp!example.com!22"`. With none, and no routes, it has no network.
+- `net`: the hosts the machine reaches, `"example.com"` for its HTTPS port, `"*.example.com"` for every name under it, or an h9 pattern, `"tcp!example.com!22"`. With none, and no routes or port, it has no network.
 - `routes`: the hosts the machine reaches through MANIFOLD, each a `route(name, to, env = {}, headers = {}, swap = {})`: see MANIFOLD.
 - `env`: a dict of variables.
 - `memory`: `"4G"` unless it says otherwise.
+- `port`: the port the machine's program listens on, 1 to 65535. It sets `PORT`, over an `env` of that name, and a credential of that name is not passed; it enables listeners. h9 cannot limit listening to that port, and the guest binds the host's port directly. The last layer to name one wins; a run's `--net-listen` overrides it. A port below 1024 may need privilege.
 - `credentials`: the names of the host's variables the machine gets, when they are set.
 - `plan`: lines of h9's plan language, for what the rest can't say. They go last, so they replace.
 - `build`: the steps that install the harness, in order. Each is a shell of its own, and the first to fail ends the build.
@@ -85,7 +88,7 @@ A path under the host's home is at `/home/cube/...`; one outside stays at its ow
 `bin/cube NAME print -l` shows every line and what it is from.
 
 A project's `HYPER9.star` calls `hyper9` with the same arguments, each of them optional, but `credentials`, which a project can't name, in a route's header either, nor a secret in a route's swap.
-Its `run`, `memory`, `env` and `plan` go on top of the schematic's, its `net` adds hosts, its `routes` add routes, one of a schematic's name in its place, and its `build` steps run in the project, read-only, over the harness's layer. With no steps, the project has no layer.
+Its `run`, `memory`, `env`, `port` and `plan` go on top of the schematic's, its `net` adds hosts, its `routes` add routes, one of a schematic's name in its place, and its `build` steps run in the project, read-only, over the harness's layer. With no steps, the project has no layer.
 
 A schematic can be h9's plans themselves instead: a directory of `schematics/` with an `AGENTS.plan`, a `build.plan`, and `credentials`, the variables' names. A name is one or the other.
 So can a project's lines: an `AGENTS.plan`, h9's lines on top of the schematic's, and a `build.plan`, the lines of the machine that builds its layer. A project has those or a `HYPER9.star`, never both.
@@ -137,7 +140,7 @@ Changing a compiled-in module takes a rebuild.
 It has what a file has but `hyper9`, and `layer(...)`, which takes what `hyper9` does, every argument optional, but `credentials`.
 A module's function returns a `layer` for `hyper9(layers = [...])`: `hyper9(layers = [git(), go("1.27.5")])`.
 It can also return a route for `hyper9(routes = [...])`, as `forgejo.star` does.
-The layers' lines go in order, and the call's own last, so its `env`, `run`, `memory` and `plan` replace theirs; hosts and steps add up.
+The layers' lines go in order, and the call's own last, so its `env`, `run`, `memory`, `port` and `plan` replace theirs; hosts and steps add up.
 Each line is from the file that says it: `print -l` shows `modules/go.star` above Go's.
 `load` takes a module by its name with no path: a compiled-in one first, then one from `modules/`. A module can load another.
 
@@ -190,7 +193,7 @@ If you are the agent a schematic runs, this is where you are.
   In this repository the layer adds git and Go, the version `go.mod` names. It adds the modules `go.mod` names too, in `$GOMODCACHE`. Go fetches no other toolchain: `GOTOOLCHAIN=local`. A module the layer lacks, Go fetches through MANIFOLD and checks, `$GOPROXY` and `$GOSUMDB` being its routes: it is in memory, and lasts one run, so after a change to `go.mod` say so, and the operator builds the layer again. git commits as the operator's git user.
 - `bin/fmt` and `bin/test` run here, with the `goimports` and `staticcheck` of the project's layer, and the modules `go mod tidy` reads. The plan tests skip, since a machine has no h9, and the rest run.
 - `/home/cube`, your home, is the project's, and is kept between machines. Every other write to the root, and `/tmp`, is in memory and ends with the machine: what you install there lasts one run.
-- The network reaches only the hosts the plan's `netallow` lines name. Any other name fails to resolve, and a program can't listen.
+- The network reaches only the hosts the plan's `netallow` lines name. Any other name fails to resolve. A program can't listen unless the plan enables listeners: a cube's `port` does, and h9 then lets it bind any host port; the allowlist still limits outbound connects.
   In this repository they are Claude's, the hosts code is on, GitHub among them, and Go's. git has no key or token for a host: it clones and fetches what is public.
   One line is a port of `127.0.0.1`: MANIFOLD, a gateway on the host, at the URLs your environment has, each a route to one host. The rest of the loopback is refused.
 - The environment is the plans' `env` lines. Nothing comes from the host but the terminal's `TERM` and a credential.

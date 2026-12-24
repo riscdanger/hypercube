@@ -63,6 +63,7 @@ type cube struct {
 	routes      []route       // what the machine reaches through MANIFOLD
 	caches      []string      // the caches its file and its modules name, for a build to make
 	mounts      []hostMount   // host directories the machine mounts
+	port        int           // the port the machine's program listens on, or 0
 }
 
 // A readonly is a path of the project that a cube's readonly names, which
@@ -158,6 +159,17 @@ func mountsOf(parts []*spec) []hostMount {
 		}
 	}
 	return mounts
+}
+
+// portOf returns the port the parts name, the last that names one.
+func portOf(parts []*spec) int {
+	port := 0
+	for _, s := range parts {
+		if s.port != 0 {
+			port = s.port
+		}
+	}
+	return port
 }
 
 // A route is what route() returns, for a cube's routes: a host the machine
@@ -643,11 +655,12 @@ type spec struct {
 	readonly    []string    // readonly: paths of the project, cleaned
 	routes      []route     // routes: what the machine reaches through MANIFOLD
 	mounts      []hostMount // mounts: host directories the machine mounts
+	port        int         // port: the port the machine's program listens on, or 0
 }
 
 // parseSpec reads a call of hyper9() or layer() in file: run, net, env,
 // memory, credentials, plan, build, build_net, git_identity, readonly,
-// routes, layers and mounts.
+// routes, layers, mounts and port.
 // It returns the call's parts: each of its layers', in order, and then its
 // own.
 func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, allows allowed) ([]*spec, error) {
@@ -656,17 +669,26 @@ func parseSpec(fn, file string, args starlark.Tuple, kwargs []starlark.Tuple, al
 	var env *starlark.Dict
 	var memory, extra string
 	var gitIdentity bool
+	var portValue starlark.Value
 	if len(args) > 0 {
 		return nil, fmt.Errorf("%s: takes arguments by name only", fn)
 	}
 	if err := starlark.UnpackArgs(fn, args, kwargs, "run?", &run, "net?", &net, "env?", &env, "memory?", &memory,
 		"credentials?", &credentials, "plan?", &extra, "build?", &build, "build_net?", &buildNet,
 		"git_identity?", &gitIdentity, "readonly?", &ro, "routes?", &routes, "layers?", &layers,
-		"mounts?", &mounts); err != nil {
+		"mounts?", &mounts, "port?", &portValue); err != nil {
 		return nil, err
 	}
 	s := &spec{from: file, memory: memory, extra: extra, gitIdentity: gitIdentity}
 	var err error
+	if portValue != nil {
+		if err := starlark.AsInt(portValue, &s.port); err != nil {
+			return nil, fmt.Errorf("%s: port: %v", fn, err)
+		}
+		if s.port < 1 || s.port > 65535 {
+			return nil, fmt.Errorf("%s: port: %d is not a port, 1 to 65535", fn, s.port)
+		}
+	}
 	if s.run, err = stringList("run", run); err != nil {
 		return nil, err
 	}
@@ -873,7 +895,7 @@ func buildRun(b plans.Builder, file string, parts []*spec, allowed ...string) pl
 // newCube is the plans of the schematic called name, from its parts: its
 // lines from file and its layers' modules, and the rest from hypercube.
 func newCube(name, file string, parts []*spec) (*cube, error) {
-	c := &cube{layered: true, readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts)}
+	c := &cube{layered: true, readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts), port: portOf(parts)}
 	for _, s := range parts {
 		c.credentials = append(c.credentials, s.credentials...)
 		c.gitIdentity = c.gitIdentity || s.gitIdentity
@@ -942,7 +964,7 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 // layer: only the lines of what they give. A project with no build steps
 // has no layer.
 func newProjectCube(file string, parts []*spec) (*cube, error) {
-	c := &cube{readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts)}
+	c := &cube{readonly: readonlyPaths(parts), routes: routesOf(parts), mounts: mountsOf(parts), port: portOf(parts)}
 	p := plans.New().From(file)
 	for _, s := range parts {
 		c.layered = c.layered || len(s.steps) > 0

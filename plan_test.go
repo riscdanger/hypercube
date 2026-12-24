@@ -472,6 +472,33 @@ func TestPlanNetwork(t *testing.T) {
 	})
 }
 
+// A port is a layer value: with one, the machine can listen, and PORT names
+// the port it binds.
+func TestPlanPort(t *testing.T) {
+	t.Parallel()
+	host, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("the host can't listen: %v", err)
+	}
+	port := host.Addr().(*net.TCPAddr).Port
+	if err := host.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	m := scratch(t, "port9")
+	writeFile(t, filepath.Join(m.top, cubeFile("port9")), `hyper9(run = ["sh"])`, 0o644)
+	writeFile(t, filepath.Join(m.dir, projectCubeFile), fmt.Sprintf(`hyper9(port = %d)`, port), 0o644)
+	m.projectEvaluated = nil
+	out := guest(t, m, "sh", "-c", `nc -l -p "$PORT" >/dev/null 2>&1 &
+p=$!
+sleep 1
+if kill -0 $p 2>/dev/null; then echo listening; kill $p; else echo refused; fi
+echo PORT=$PORT`)
+	if !strings.Contains(out, "listening") || !strings.Contains(out, fmt.Sprintf("PORT=%d", port)) {
+		t.Errorf("the machine with port %d can't listen, or has no PORT:\n%s", port, out)
+	}
+}
+
 // A build plan's machine: its writes to the root land in the schematic's
 // layer and leave the base as it was, and of the host it reaches
 // schematics/, read-only, and the cache, and no more.

@@ -337,6 +337,66 @@ func TestHostPathsOutsideHome(t *testing.T) {
 	}
 }
 
+// The port is a layer value: the call's own, and the project's, are the
+// last to name one, and the machine listens with PORT set.
+func TestPort(t *testing.T) {
+	top := t.TempDir()
+	writeFile(t, filepath.Join(top, schematicsDir, "x9.star"), `hyper9(
+    run = ["sh"],
+    layers = [layer(port = 8000)],
+    port = 8080,
+    credentials = ["PORT"],
+)`, 0o644)
+	project := t.TempDir()
+	m := &machine{h9: "h9", top: top, data: t.TempDir(), dir: project, hostHome: t.TempDir(), name: "x9",
+		env: func(name string) string {
+			if name == "PORT" {
+				return "9999"
+			}
+			return ""
+		}}
+	text := func(secrets bool) string {
+		t.Helper()
+		p, err := m.plan(secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.ToPlan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for _, secrets := range []bool{false, true} {
+		got := text(secrets)
+		for _, want := range []string{
+			"\nnet enable\n",
+			"\nenv PORT=8080\n",
+			"\nnetallow udp!127.0.0.1!65535\n",
+			"\nnetallow udp!::1!65535\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("with secrets %v, the plan has no %q:\n%s", secrets, want, got)
+			}
+		}
+		for _, bad := range []string{"PORT=8000", "PORT=9999", "\nnet outbound\n", "\nnet disable\n"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("with secrets %v, the plan has %q:\n%s", secrets, bad, got)
+			}
+		}
+	}
+
+	writeFile(t, filepath.Join(project, projectCubeFile), `hyper9(port = 9000)`, 0o644)
+	m.projectEvaluated = nil
+	if got := text(false); !strings.Contains(got, "\nenv PORT=9000\n") || strings.Contains(got, "PORT=8080") {
+		t.Errorf("the project's port does not replace the schematic's:\n%s", got)
+	}
+	m.listenPort = 7000
+	if got := text(false); !strings.Contains(got, "\nenv PORT=7000\n") || strings.Contains(got, "PORT=9000") {
+		t.Errorf("--net-listen does not replace the cube's port:\n%s", got)
+	}
+}
+
 // prepare moves a project home to the plain schematic name.
 func TestFormerHomes(t *testing.T) {
 	for _, c := range []struct {
@@ -434,6 +494,9 @@ func TestCli(t *testing.T) {
 		{"x9", "print", "y9"},
 		{"x9", "print", "-b", "-p"},
 		{"x9", "run", "-f"},
+		{"x9", "run", "--net-listen", "0"},
+		{"x9", "run", "--net-listen", "65536"},
+		{"x9", "shell", "--net-listen", "0"},
 		{"login"},
 		{"x9", "login"},
 		{"x9", "login", "a", "b"},
@@ -479,6 +542,30 @@ func TestCli(t *testing.T) {
 		}
 		if got, _ := os.ReadFile(record); string(got) != want {
 			t.Errorf("%s %q ran h9:\n%s\nnot:\n%s", c.self, c.args, got, want)
+		}
+	}
+	for _, args := range [][]string{
+		{"x9", "run", "--net-listen", "7000"},
+		{"x9", "run", "--net-listen", "7000", "sh"},
+		{"x9", "shell", "--net-listen", "7000"},
+	} {
+		os.Remove(record)
+		if err := cli("hypercube", args); err != nil {
+			t.Errorf("hypercube %q: %v", args, err)
+			continue
+		}
+		got, _ := os.ReadFile(record)
+		for _, want := range []string{
+			"\n# hypercube, port\nnet enable\nenv PORT=7000\n",
+			"\nnetallow udp!127.0.0.1!65535\n",
+			"\nnetallow udp!::1!65535\n",
+		} {
+			if !strings.Contains(string(got), want) {
+				t.Errorf("hypercube %q: no %q in:\n%s", args, want, got)
+			}
+		}
+		if strings.Contains(string(got), "--net-listen") {
+			t.Errorf("hypercube %q passed its flag to h9:\n%s", args, got)
 		}
 	}
 	// What the machine keeps is in the project, in a directory git ignores.

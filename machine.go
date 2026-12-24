@@ -213,6 +213,7 @@ type machine struct {
 	hostHome       string
 	name           string              // the schematic, one of top's schematics/
 	edit           bool                // whether the machine can change what it is made from: see guarded
+	listenPort     int                 // the port --net-listen gives, over the cube's, or 0
 	env            func(string) string // the host's environment
 	gitConfig      func(string) string // a setting of the host's git: hostGitConfig when nil
 	stdin          io.Reader
@@ -680,7 +681,7 @@ func (m *machine) buildPlan() (plans.Builder, error) {
 // plan returns the machine's plan, a layer at a time: the schematic's
 // own; the project's layer of the root, when it has one; the project's
 // lines; and what no file can say, the guards, the gateway of its routes,
-// the terminal's variables and, with secrets, the credentials.
+// the port, the terminal's variables and, with secrets, the credentials.
 func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	p, err := m.harnessPlan()
 	if err != nil {
@@ -714,6 +715,20 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if p, err = m.routed(p); err != nil {
 		return p, err
 	}
+	port, err := m.port()
+	if err != nil {
+		return p, err
+	}
+	if port != 0 {
+		// A port enables listeners, which h9 cannot fence by port. Keep
+		// connects on an allowlist, with the loopback lookups musl needs.
+		from := added + ", port"
+		p = p.From(from).Net("enable").Env("PORT", strconv.Itoa(port))
+		if !hasNetAllow(p) {
+			p = p.NetAllow("udp!127.0.0.1!65535", "udp!::1!65535")
+		}
+		p = p.From(added)
+	}
 	for _, name := range passed {
 		if v := m.env(name); v != "" {
 			p = p.Env(name, v)
@@ -739,14 +754,17 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 	if m.evaluated != nil {
 		from = cubeFile(m.name) + ", credentials"
 	}
-	// A variable a route sets is the route's: the machine has a token
-	// there, and gets no credential of that name to hold beside it.
+	// A variable a route or the port sets is theirs: the machine gets no
+	// credential of that name to hold beside it.
 	routes, err := m.routes()
 	if err != nil {
 		return p, err
 	}
 	p = p.From(from)
 	for _, name := range names {
+		if port != 0 && name == "PORT" {
+			continue
+		}
 		if slices.ContainsFunc(routes, func(r route) bool {
 			return slices.ContainsFunc(r.env, func(kv [2]string) bool { return kv[0] == name })
 		}) {
@@ -808,6 +826,37 @@ func (m *machine) routes() ([]route, error) {
 		made = append(made, r)
 	}
 	return made, nil
+}
+
+// port returns the port the schematic or the project last names, overridden
+// by --net-listen, or 0.
+func (m *machine) port() (int, error) {
+	if m.listenPort != 0 {
+		return m.listenPort, nil
+	}
+	c, err := m.cube()
+	if err != nil {
+		return 0, err
+	}
+	own, err := m.projectCube()
+	if err != nil {
+		return 0, err
+	}
+	port := 0
+	if c != nil {
+		port = c.port
+	}
+	if own != nil && own.port != 0 {
+		port = own.port
+	}
+	return port, nil
+}
+
+// hasNetAllow reports whether p limits connects to its netallow lines.
+func hasNetAllow(p plans.Builder) bool {
+	return slices.ContainsFunc(p.Lines(), func(l plans.Line) bool {
+		return len(l.Words) > 0 && l.Words[0] == "netallow"
+	})
 }
 
 // buildRoutes returns the routes a layer's build reaches: those whose
