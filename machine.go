@@ -298,6 +298,10 @@ type machine struct {
 	gitConfig      func(string) string // a setting of the host's git: hostGitConfig when nil
 	stdin          io.Reader
 	stdout, stderr io.Writer
+	// operator is the operator's cube, in place of the project's, and
+	// ignoreProject reads none of the project's cubes.
+	operator      string
+	ignoreProject bool
 
 	evaluated        *cube // the schematic's cubeFile, once cube has run it
 	projectEvaluated *cube // the project's projectCubeFile, once projectCube has run it
@@ -1099,6 +1103,9 @@ func (m *machine) projectLines() (plans.Builder, error) {
 	}
 	if c != nil {
 		return c.machine, nil
+	}
+	if m.operator != "" || m.ignoreProject {
+		return plans.Builder{}, nil
 	}
 	own, err := readPlan(filepath.Join(m.dir, planFile), planFile)
 	if errors.Is(err, fs.ErrNotExist) {

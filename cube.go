@@ -41,9 +41,10 @@ import (
 // credentials, to go under what the file itself says. Each line is from
 // the file that says it, a module's too.
 const (
-	cubeExt         = ".star"
-	projectCubeFile = "HYPER9.star"
-	maxSteps        = 1_000_000
+	cubeExt          = ".star"
+	projectCubeFile  = "HYPER9.star"
+	operatorCubeFile = "operator"
+	maxSteps         = 1_000_000
 )
 
 // cubeFile returns the path of the Starlark file of the schematic called
@@ -438,11 +439,20 @@ func (m *machine) cube() (*cube, error) {
 	return m.evaluated, err
 }
 
-// projectCube returns what the project's projectCubeFile says, or nil when
-// it has none and its lines, if any, are plan files.
+// projectCube returns the machine's project cube: the operator's, when one
+// is set; else what the project's projectCubeFile says, or nil when it has
+// none and its lines, if any, are plan files.
 func (m *machine) projectCube() (*cube, error) {
 	if m.projectEvaluated != nil {
 		return m.projectEvaluated, nil
+	}
+	if m.operator != "" {
+		var err error
+		m.projectEvaluated, err = evalOperatorCube([]byte(m.operator), m.modules())
+		return m.projectEvaluated, err
+	}
+	if m.ignoreProject {
+		return nil, nil
 	}
 	src, err := os.ReadFile(filepath.Join(m.dir, projectCubeFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -485,6 +495,22 @@ func evalCube(name string, src []byte, modules fs.FS, cwd ...string) (*cube, err
 func evalProjectCube(src []byte, modules fs.FS) (*cube, error) {
 	return evalStarlark(projectCubeFile, src, modules, projectArgs, func(parts []*spec) (*cube, error) {
 		return newProjectCube(projectCubeFile, parts)
+	})
+}
+
+// evalOperatorCube runs an operator's trusted cube, in place of the project's.
+// It may set the machine's values and mounts, but no build: an operator cube
+// has no layer of its own.
+func evalOperatorCube(src []byte, modules fs.FS) (*cube, error) {
+	return evalStarlark(operatorCubeFile, src, modules, projectArgs, func(parts []*spec) (*cube, error) {
+		c, err := newProjectCube(operatorCubeFile, parts)
+		if err != nil {
+			return nil, err
+		}
+		if c.layered {
+			return nil, fmt.Errorf("%s: build is not allowed in an operator cube", operatorCubeFile)
+		}
+		return c, nil
 	})
 }
 

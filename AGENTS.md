@@ -56,6 +56,12 @@ A command is for a schematic, which is named first: `bin/cube SCHEMATIC COMMAND`
 - `$HYPERCUBE_SCHEMATICS`, when set, names another directory of schematics to search; a schematic found there builds from that directory.
 - gopass is `$GOPASS`, else `gopass` on `$PATH`. A host with neither keeps no secret, and its machines are as they are without one.
 
+## Go API
+
+`hypercube.Open(MachineOptions)` returns a `Machine` for a Go host: `Assemble` builds the roots, `Start` starts h9 with its console on pipes, `Plan` returns the h9 plan, and `GuestPath` maps a host path as the machine sees it.
+`MachineOptions.Operator` is a trusted Starlark cube in place of the project's `HYPER9.star`, `AGENTS.plan` or `build.plan`, and `IgnoreProject` ignores the project's cubes.
+An operator cube can set the machine's values and mounts, but no credentials and no build steps.
+
 ## Cubes
 
 A schematic is a cube in [Starlark](https://github.com/google/starlark-go/blob/master/doc/spec.md), a small Python: variables, functions, loops and comprehensions, and no files, network, clock or environment.

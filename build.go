@@ -417,6 +417,9 @@ func (m *machine) projectBuild() (string, plans.Builder, error) {
 		}
 		return projectCubeFile, c.build, nil
 	}
+	if m.operator != "" || m.ignoreProject {
+		return "", plans.Builder{}, nil
+	}
 	own, err := readPlan(filepath.Join(m.dir, buildPlanFile), buildPlanFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", own, nil
