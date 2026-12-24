@@ -723,6 +723,9 @@ func (m *machine) plan(secrets bool) (plans.Builder, error) {
 		// A port enables listeners, which h9 cannot fence by port. Keep
 		// connects on an allowlist, with the loopback lookups musl needs.
 		from := added + ", port"
+		if m.listenPort != 0 {
+			from = added + ", net-listen"
+		}
 		p = p.From(from).Net("enable").Env("PORT", strconv.Itoa(port))
 		if !hasNetAllow(p) {
 			p = p.NetAllow("udp!127.0.0.1!65535", "udp!::1!65535")

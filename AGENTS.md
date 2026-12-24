@@ -33,6 +33,7 @@ A command is for a schematic, which is named first: `bin/cube SCHEMATIC COMMAND`
   A machine with routes has MANIFOLD beside it, in the same program, from its start to its end.
   `--edit`, after `run` or `shell`, lets the machine change what the next one is made from: the project's `HYPER9.star`, `AGENTS.plan` and `build.plan`, and `schematics/` and `modules/` when hypercube's directory is in the project, as in this repository. Without it they are read-only, and where they aren't, the machine can't make them.
 - `bin/cube claude print` prints the machine's plan with every default spelled out, and what h9 builds from it. `--edit` prints it as `run --edit` starts it.
+  `--net-listen PORT` prints it as `run --net-listen PORT` starts it; it is not for `-b` or `-p`.
   `-l` prints its lines as h9 gets them, each run of them under the file it is from.
   `-b` prints the plan that builds the schematic's layer instead, and `-p` the plan that builds the project's layer.
 - `bin/cube claude login claude` keeps Claude's subscription token on the host, which `claude setup-token` prints

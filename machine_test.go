@@ -370,6 +370,7 @@ func TestPort(t *testing.T) {
 	for _, secrets := range []bool{false, true} {
 		got := text(secrets)
 		for _, want := range []string{
+			"# hypercube, port\n",
 			"\nnet enable\n",
 			"\nenv PORT=8080\n",
 			"\nnetallow udp!127.0.0.1!65535\n",
@@ -392,7 +393,7 @@ func TestPort(t *testing.T) {
 		t.Errorf("the project's port does not replace the schematic's:\n%s", got)
 	}
 	m.listenPort = 7000
-	if got := text(false); !strings.Contains(got, "\nenv PORT=7000\n") || strings.Contains(got, "PORT=9000") {
+	if got := text(false); !strings.Contains(got, "\nenv PORT=7000\n") || !strings.Contains(got, "\n# hypercube, net-listen\n") || strings.Contains(got, "PORT=9000") {
 		t.Errorf("--net-listen does not replace the cube's port:\n%s", got)
 	}
 }
@@ -497,6 +498,9 @@ func TestCli(t *testing.T) {
 		{"x9", "run", "--net-listen", "0"},
 		{"x9", "run", "--net-listen", "65536"},
 		{"x9", "shell", "--net-listen", "0"},
+		{"x9", "print", "--net-listen", "0"},
+		{"x9", "print", "--net-listen", "7000", "-b"},
+		{"x9", "print", "--net-listen", "7000", "-p"},
 		{"login"},
 		{"x9", "login"},
 		{"x9", "login", "a", "b"},
@@ -548,6 +552,7 @@ func TestCli(t *testing.T) {
 		{"x9", "run", "--net-listen", "7000"},
 		{"x9", "run", "--net-listen", "7000", "sh"},
 		{"x9", "shell", "--net-listen", "7000"},
+		{"x9", "print", "--net-listen", "7000"},
 	} {
 		os.Remove(record)
 		if err := cli("hypercube", args); err != nil {
@@ -556,7 +561,7 @@ func TestCli(t *testing.T) {
 		}
 		got, _ := os.ReadFile(record)
 		for _, want := range []string{
-			"\n# hypercube, port\nnet enable\nenv PORT=7000\n",
+			"\n# hypercube, net-listen\nnet enable\nenv PORT=7000\n",
 			"\nnetallow udp!127.0.0.1!65535\n",
 			"\nnetallow udp!::1!65535\n",
 		} {

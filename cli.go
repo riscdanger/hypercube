@@ -219,16 +219,22 @@ func start(name string, edit bool, listen int, program ...string) error {
 func printCommand(name *string) *cobra.Command {
 	var show printed
 	var edit bool
+	var listen int
 	cmd := &cobra.Command{
 		Use:   "print",
 		Short: "Print the machine's plan in full, and what h9 builds from it",
 		Args:  schematic(name, cobra.NoArgs),
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			port, err := netListenPort(cmd, listen)
+			if err != nil {
+				return err
+			}
 			m, err := hostMachine(*name)
 			if err != nil {
 				return err
 			}
 			m.edit = edit
+			m.listenPort = port
 			return m.print(context.Background(), show)
 		},
 	}
@@ -237,7 +243,8 @@ func printCommand(name *string) *cobra.Command {
 	f.BoolVarP(&show.harnessBuild, "build", "b", false, "print the plan that builds the harness's layer")
 	f.BoolVarP(&show.projectBuild, "project", "p", false, "print the plan that builds this directory's layer")
 	f.BoolVar(&edit, editFlag, false, "print the machine's plan as run --edit starts it")
-	cmd.MarkFlagsMutuallyExclusive("build", "project")
+	f.IntVar(&listen, "net-listen", 0, netListenUsage)
+	cmd.MarkFlagsMutuallyExclusive("build", "project", "net-listen")
 	return cmd
 }
 
