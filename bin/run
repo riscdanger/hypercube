@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# $ run hypercube claude9 print -l
+# $ run hypercube claude print -l
 
 cmd=$1
 shift

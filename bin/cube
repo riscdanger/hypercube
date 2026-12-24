@@ -3,8 +3,8 @@
 # hypercube, built when its sources have changed, on the working directory:
 # this repository, or any other by this script's path.
 #
-# $ cube claude9 assemble
-# $ cube claude9 shell
+# $ cube claude assemble
+# $ cube claude shell
 #
 # The program is in ~/.hypercube/bin/, which no machine reaches: a machine
 # can write the project's .hypercube/, and would change what runs on the

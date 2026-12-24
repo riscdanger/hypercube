@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "h9 execution host",
+    "description": "Runs a Session's file, shell, and search tools in an h9 machine through hypercube. Build the project's dsh machine and configure the hypercube project in this bundle's row; the model, approvals, and credentials stay on this machine. Tools that do not support execution hosts fail while the host is selected."
+  }
+}

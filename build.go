@@ -50,8 +50,8 @@ const (
 
 // report writes an assemble's lines to stderr, one to each layer:
 //
-//	[built] claude9  plan 9f2c1a3b4e5d  built 2026-12-22 05:44
-//	[built] claude9 for ~/curr/dir  plan 275b06eea972  on 9f2c1a3b4e5d
+//	[built] claude  plan 9f2c1a3b4e5d  built 2026-12-22 05:44
+//	[built] claude for ~/curr/dir  plan 275b06eea972  on 9f2c1a3b4e5d
 //
 // A layer already built says [ok] in place of [built], one being built
 // says [build], and one fetched says [fetch].

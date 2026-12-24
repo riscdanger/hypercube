@@ -1,0 +1,73 @@
+# AGENTS.plan: claude, the h9 machine Claude Code runs in. What this file
+# doesn't name, the machine doesn't reach, but for what the project it works
+# on names in an AGENTS.plan of its own, whose lines go on top of these.
+#
+#   bin/run hypercube claude assemble      build the Linux root below, in .vm/
+#   bin/run hypercube claude run        start the machine on the working directory
+#   bin/run hypercube claude print      the machine's plan in full, the project's
+#                                        lines with these, and what h9 builds from it
+#   bin/run hypercube claude print -l   its lines, under the file each is from
+#
+# h9 resolves relative paths from the directory it runs in: the project,
+# which is the directory hypercube is run in.
+# A word that starts with # starts a comment, so '#L:up' is quoted.
+
+# The Linux root, #L: Alpine, then the layer build.plan installs Claude Code
+# in, both read-only, then a layer in memory that takes every write to the
+# root and ends with the machine. The two are in hypercube's own .vm/, for
+# every project, and hypercube names them there. Over them it mounts the
+# project's layer, when the project has a build.plan to make one.
+dir ./.vm/alpine:#L:ro
+dir ./.vm/claude/layer:#L:ro
+tmp '#L:up'
+
+# /root, Claude's home, on the host, in the project's .vm/: its login,
+# settings, and sessions outlive the machine. It is mounted beside the
+# Linux root and bound over /root: mounted in the root, its writes too
+# would go to the layer in memory.
+dir ./.vm/claude/home:/mnt/home:rw
+bind /mnt/home:#L/root:c
+
+# The files to work with: the project, at /mnt/term/cwd.
+cwd . rw
+
+# Read-only in it: what the machine keeps there, its home and the project's
+# layer. hypercube adds a rule for what else would change a machine, the
+# project's AGENTS.plan and build.plan, and for what git on the host runs
+# or obeys, .git/hooks and .git/config: read-only where there is one, and
+# not to be made where there is none. A line here can't say it: h9 refuses
+# a rule that allows a path that isn't there.
+allow read ./.vm
+
+# Hidden from it, whether or not it exists. hypercube hides more: what .vm/
+# holds of every other schematic.
+deny read ./.env
+
+# The network: outbound only, to Claude's API and sign-in. Any other name
+# doesn't resolve. A line more reaches a host more:
+#   netallow tcp!github.com!443
+net outbound
+netallow tcp!api.anthropic.com!443
+netallow tcp!claude.ai!443
+netallow tcp!platform.claude.com!443
+
+# No host, but a question: Claude Code looks a name up for the address
+# families the machine has, and musl finds those by connecting a UDP socket
+# to port 65535 of each loopback, which sends nothing. Refused, the lookup
+# fails before any query, and Claude Code reports ESERVFAIL. The loopback is
+# the host's, so these lines also let a program send to that port there.
+netallow udp!127.0.0.1!65535
+netallow udp!::1!65535
+
+# Limits. A timeout would end the whole machine, so there is none.
+memory 4G
+
+# The environment: only these lines and the project's, since h9 imports
+# nothing from the host. hypercube adds the terminal's TERM and the variables
+# the credentials file names.
+env TERM=xterm-256color
+env LANG=C.UTF-8
+env TMPDIR=/tmp
+env DISABLE_AUTOUPDATER=1
+
+run claude

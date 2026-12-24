@@ -11,8 +11,16 @@ import (
 	"autonaut.tools/hypercube"
 )
 
+// schematic is the schematic this binary runs, set at build time with
+// -ldflags "-X main.schematic=NAME"; it is empty for the generic program.
+var schematic string
+
 func main() {
-	err := hypercube.Command(os.Args[0], os.Args[1:]).Execute()
+	self := os.Args[0]
+	if schematic != "" {
+		self = schematic
+	}
+	err := hypercube.Command(self, os.Args[1:]).Execute()
 	// A machine's exit status is this program's, and h9 has said why.
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

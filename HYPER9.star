@@ -5,12 +5,12 @@
 # staticcheck, so that bin/fmt and bin/test run in the machine. Each brings
 # the hosts of its kind: where code is, and Go's.
 #
-#   bin/cube assemble claude9      builds, last, the layer the steps make,
+#   bin/cube claude assemble      builds, last, the layer the steps make,
 #                               when they or the harness's layer have
 #                               changed; -f whenever
-#   bin/cube print -l claude9   every line of the machine, under the file
+#   bin/cube claude print -l   every line of the machine, under the file
 #                               it is from
-#   bin/cube print -p claude9   the plan that builds this layer
+#   bin/cube claude print -p   the plan that builds this layer
 #
 # AGENTS.md, under Cubes, says what each word here does, and modules/ what
 # each module's function does.

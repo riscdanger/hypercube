@@ -378,17 +378,17 @@ func TestLogin(t *testing.T) {
 	}
 }
 
-// claude9 with a login kept on the host: the machine has the route to
+// claude with a login kept on the host: the machine has the route to
 // Claude's API and the token, and the host's own token stays there. With
 // an API key too, the key's route is the one Claude Code is told.
-func TestClaude9Login(t *testing.T) {
+func TestClaudeLogin(t *testing.T) {
 	data, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	gopass, store := standIn(t)
 	host := map[string]string{"USER": "tester", "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-of-the-host"}
-	m := &machine{h9: "h9", top: ".", data: data, dir: data, name: "claude9", gopass: gopass,
+	m := &machine{h9: "h9", top: ".", data: data, dir: data, name: "claude", gopass: gopass,
 		env: func(name string) string { return host[name] }, stderr: &bytes.Buffer{}}
 	text := func() string {
 		t.Helper()
@@ -414,7 +414,7 @@ func TestClaude9Login(t *testing.T) {
 		t.Errorf("login says:\n%s", said)
 	}
 	got := text()
-	const want = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# schematics/claude9.star, route claude\n" +
+	const want = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# schematics/claude.star, route claude\n" +
 		"env ANTHROPIC_BASE_URL=http://127.0.0.1:0/TOKEN/claude\nenv CLAUDE_CODE_OAUTH_TOKEN=manifold:claude:tester\n"
 	if !strings.Contains(got, want) || strings.Contains(got, "sk-ant-") || strings.Contains(got, "ANTHROPIC_API_KEY") {
 		t.Errorf("with a login kept, no %q, or a secret, in:\n%s", want, got)

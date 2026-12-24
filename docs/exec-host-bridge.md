@@ -6,7 +6,7 @@ Re-check the DSH package interfaces before starting, since this feature is exper
 
 ## Decision
 
-Add a `ds9` schematic to hypercube and a small DSH bundle that registers it as an execution host.
+Add a `dsh` schematic to hypercube and a small DSH bundle that registers it as an execution host.
 The DSH exec-host daemon runs inside the h9 machine, and the host-side provider gives DSH its stdin and stdout.
 DSH's existing exec-host registry owns the protocol; the bridge owns only the process and the byte channel.
 No SSH, no network listener, no DSH installation inside h9, and no new wire protocol.
@@ -19,8 +19,8 @@ The h9 machine sees tool code and tool arguments, its filesystem, and the plan's
 
 ```
 DSH host
-  ds9 provider
-    spawns: hypercube ds9 run
+  dsh provider
+    spawns: hypercube dsh run
       h9 machine
         node /home/cube/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
           project files at /mnt/term/cwd
@@ -31,7 +31,7 @@ DSH host
 
 1. A DSH Session selects the registered host and a directory.
 2. DSH's exec-host registry opens a channel through the provider.
-3. The provider starts `hypercube ds9 run` in the project directory with piped standard input and output.
+3. The provider starts `hypercube dsh run` in the project directory with piped standard input and output.
 4. hypercube starts h9 with its Linux root layer, the project at `/mnt/term/cwd`, and the daemon as the machine's run program.
 5. The registry performs its protocol handshake and sends tool runs to the daemon.
 6. Closing the channel ends the hypercube/h9 process.
@@ -41,7 +41,7 @@ The provider retains standard error so a failed start or a daemon exit is report
 
 ## Pieces
 
-### Machine: `schematics/ds9.star`
+### Machine: `schematics/dsh.star`
 
 The machine is the little tool host, not a DSH machine.
 It needs:
@@ -74,7 +74,7 @@ Pin a copy in the schematic only if the plugin and machine are released together
 The provider resolves `daemon.js` from its own `@deepseek-ai/dsh-exec-host` dependency and writes it to:
 
 ```
-<project>/.hypercube/ds9/home/dsh-daemon.js
+<project>/.hypercube/dsh/home/dsh-daemon.js
 ```
 
 That directory is the machine's `/home/cube`, so the run line above finds it.
@@ -85,7 +85,7 @@ The daemon is the published `lib/daemon.js` from `@deepseek-ai/dsh-exec-host`.
 It is dependency-free at runtime and requires Node 24.
 Do not pass the host's macOS ripgrep to it; use the machine's `/usr/bin/rg`.
 
-### DSH bundle: `schematics/ds9/`
+### DSH bundle: `schematics/dsh/`
 
 The bundle has no compile step and one runtime responsibility: register an execution host whose transport starts h9.
 It is a host-only bundle with a local Cordis plugin and a bundle patch.
@@ -94,7 +94,7 @@ The plugin injects `execHosts` and `subprocess`.
 Its configuration names one or more hosts, each with a stable handle, a display name, and the hypercube project directory.
 It can also take the schematic name and the `hypercube` and `h9` executable paths, with defaults:
 
-- schematic: `ds9`;
+- schematic: `dsh`;
 - `hypercube`: `$HYPERCUBE` or a path supplied by the caller;
 - `h9`: `$H9` or the machine's own lookup.
 
@@ -124,7 +124,7 @@ The registry already handles authentication, feature negotiation, tool-function 
 The bundle patch inserts these rows, in order:
 
 - `@deepseek-ai/dsh-exec-host` as `exec-host`;
-- the new bundle package `@autonaut/ds9` as `hypercube-ds9`;
+- the new bundle package `@autonaut/dsh` as `hypercube-dsh`;
 - `@deepseek-ai/dsh-tool-exec-host` as `tool-exec-host`;
 - `@deepseek-ai/dsh-client-ui-exec-host` as `client-ui-exec-host`.
 
@@ -136,7 +136,7 @@ The bundle also carries the display metadata the DSH docs require: `locale/en.js
 
 ### Setup
 
-1. Build the machine with `bin/cube ds9 assemble`.
+1. Build the machine with `bin/cube dsh assemble`.
 2. Install the DSH bundle from its local directory through **Plugins** > **Add plugin**.
 3. Configure one or more host entries with the hypercube project directories.
 4. Start a Session, choose the host, and choose `/mnt/term/cwd` as its directory.
@@ -194,14 +194,14 @@ The base bump and the documentation touches share files with current in-flight w
 
 Move the shared Alpine base from 3.22.8 to the current 3.23 patch, with pinned hashes for every supported architecture.
 Update the version and hashes in `build.go`.
-Run the full plan test suite and rebuild the existing `claude9` machine on the new base.
+Run the full plan test suite and rebuild the existing `claude` machine on the new base.
 This is a prerequisite for the Node 24 layer; it is not part of the bridge itself.
 
-If this change is too broad to take now, the fallback is a separate 3.23 base for `ds9`, but prefer one base for all schematics.
+If this change is too broad to take now, the fallback is a separate 3.23 base for `dsh`, but prefer one base for all schematics.
 
-### Chunk 2: The `ds9` machine
+### Chunk 2: The `dsh` machine
 
-Add `schematics/ds9.star` with the package set above and the daemon run line.
+Add `schematics/dsh.star` with the package set above and the daemon run line.
 The daemon is staged by hand during this chunk so the machine can be tested without DSH.
 Build the layer, print its plan, and verify Node's version and that the daemon starts with the expected protocol banner.
 Add a binary round-trip smoke test through h9's standard input and output.
@@ -209,12 +209,12 @@ This test should prove that framed bytes survive the console before DSH is invol
 
 ### Chunk 3: The DSH bundle
 
-Add `schematics/ds9/` with the package manifest, the bundle patch, the provider, the locale file, the icon, and the detail page.
+Add `schematics/dsh/` with the package manifest, the bundle patch, the provider, the locale file, the icon, and the detail page.
 Factor argument construction and daemon staging into small tested functions.
 Install it into a test DSH profile and confirm the three things the docs ask for:
 
 - the bundle appears with its title, description, and icon;
-- the `hypercube-ds9` row activates;
+- the `hypercube-dsh` row activates;
 - the new Session option lists the configured host.
 
 ### Chunk 4: End-to-end
@@ -243,8 +243,8 @@ Keep the h9 sandbox warning and the experimental DSH exec-host status visible in
 
 Run these in the order that finds integration failures cheapest:
 
-- `bin/cube ds9 print -l` for the plan and its sources.
-- `bin/cube ds9 assemble` for the layer.
+- `bin/cube dsh print -l` for the plan and its sources.
+- `bin/cube dsh assemble` for the layer.
 - the binary stdio smoke test through h9.
 - the DSH bundle's unit tests for argv, staging, and errors.
 - `bin/test` in hypercube; the new schematic joins the per-schematic plan tests.
@@ -276,11 +276,11 @@ What is not verified by the plan alone:
 
 ## Sequencing with work in progress
 
-Other work in this repo is changing shared files, including the manifest, machine plan construction, CLI, MANIFOLD, and claude9.
+Other work in this repo is changing shared files, including the manifest, machine plan construction, CLI, MANIFOLD, and claude.
 Keep this feature in new files until that work lands:
 
-- `schematics/ds9.star`;
-- `schematics/ds9/`;
+- `schematics/dsh.star`;
+- `schematics/dsh/`;
 - this document.
 
 The base bump in `build.go`, the layout additions in `AGENTS.md`, and any change to the shared CLI are separate reviewable chunks, after the in-flight work.

@@ -2,7 +2,9 @@ package hypercube
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -332,6 +334,35 @@ func TestHostPathsOutsideHome(t *testing.T) {
 		if !strings.Contains(plan, want) {
 			t.Errorf("the plan lacks %q:\n%s", want, plan)
 		}
+	}
+}
+
+// prepare moves a project home to the plain schematic name.
+func TestFormerHomes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		old  string
+	}{
+		{"claude", "claude9"},
+		{"dsh", "ds9"},
+		{"pi", "pi9"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			project := t.TempDir()
+			oldHome := filepath.Join(project, dataDir, c.old, homeDir)
+			newHome := filepath.Join(project, dataDir, c.name, homeDir)
+			writeFile(t, filepath.Join(oldHome, "note"), "kept\n", 0o644)
+			m := &machine{dir: project, data: t.TempDir(), name: c.name}
+			if err := m.prepare(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(oldHome); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the old home is still there: %v", err)
+			}
+			if got, err := os.ReadFile(filepath.Join(newHome, "note")); err != nil || string(got) != "kept\n" {
+				t.Errorf("the new home holds %q, %v", got, err)
+			}
+		})
 	}
 }
 
@@ -699,16 +730,16 @@ func TestBuildRoutes(t *testing.T) {
 	}
 }
 
-// claude9 keeps an API key on the host: with one there, the machine has
+// claude keeps an API key on the host: with one there, the machine has
 // the route to Claude's API and a word in the key's place; with none, it
 // has neither, and a token is the machine's as before.
-func TestClaude9Key(t *testing.T) {
+func TestClaudeKey(t *testing.T) {
 	data, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	host := map[string]string{}
-	m := &machine{h9: "h9", top: ".", data: data, dir: data, name: "claude9", env: func(name string) string { return host[name] }}
+	m := &machine{h9: "h9", top: ".", data: data, dir: data, name: "claude", env: func(name string) string { return host[name] }}
 	text := func() string {
 		t.Helper()
 		p, err := m.plan(true)
@@ -726,7 +757,7 @@ func TestClaude9Key(t *testing.T) {
 	}
 	host["ANTHROPIC_API_KEY"] = "sk-ant-a-key"
 	got := text()
-	const want = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# schematics/claude9.star, route anthropic\n" +
+	const want = "\n# hypercube, MANIFOLD\nnetallow tcp!127.0.0.1!0\n\n# schematics/claude.star, route anthropic\n" +
 		"env ANTHROPIC_BASE_URL=http://127.0.0.1:0/TOKEN/anthropic\nenv ANTHROPIC_API_KEY=manifold\n"
 	if !strings.Contains(got, want) || strings.Contains(got, "sk-ant-a-key") {
 		t.Errorf("with a key on the host, no %q, or the key, in:\n%s", want, got)

@@ -611,20 +611,20 @@ func TestPrint(t *testing.T) {
 }
 
 // Plans mean to h9 what they mean once package plans has read and written
-// them: h9 compiles both to the same machine. These are claude9's as they
+// them: h9 compiles both to the same machine. These are claude's as they
 // were by hand, before its Starlark file.
 func TestPlansRead(t *testing.T) {
 	each(t, func(t *testing.T, m *machine) {
 		// The build's working directory then, which h9 looks for, and the
 		// roots and the home where they were then, in hypercube's
 		// directory's .vm/.
-		if err := os.MkdirAll(filepath.Join(m.top, schematicsDir, "claude9"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(m.top, schematicsDir, "claude"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		for then, now := range map[string]string{
-			filepath.Join(".vm", baseDir):             m.shared(baseDir),
-			filepath.Join(".vm", "claude9", layerDir): m.shared("claude9", layerDir),
-			filepath.Join(".vm", "claude9", homeDir):  m.vm(homeDir),
+			filepath.Join(".vm", baseDir):            m.shared(baseDir),
+			filepath.Join(".vm", "claude", layerDir): m.shared("claude", layerDir),
+			filepath.Join(".vm", "claude", homeDir):  m.vm(homeDir),
 		} {
 			if err := os.MkdirAll(now, 0o755); err != nil {
 				t.Fatal(err)
@@ -637,7 +637,7 @@ func TestPlansRead(t *testing.T) {
 			}
 		}
 		for _, name := range []string{planFile, buildPlanFile} {
-			file, err := filepath.Abs(filepath.Join("testdata", "claude9", name))
+			file, err := filepath.Abs(filepath.Join("testdata", "claude", name))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -924,14 +924,14 @@ func TestBareProject(t *testing.T) {
 	})
 }
 
-// claudeAPI is the host claude9's plan is for.
+// claudeAPI is the host claude's plan is for.
 const claudeAPI = "api.anthropic.com"
 
-// claude9's plan runs the claude of its layer, in the repository, with
+// claude's plan runs the claude of its layer, in the repository, with
 // /home/cube as its home, and reaches Claude's API.
-func TestClaude9(t *testing.T) {
+func TestClaude(t *testing.T) {
 	t.Parallel()
-	m := scratch(t, "claude9")
+	m := scratch(t, "claude")
 	writeFile(t, filepath.Join(m.shared(m.name, layerDir), "usr", "bin", "claude"),
 		"#!/bin/sh\necho \"claude in $PWD, home $HOME, updates off $DISABLE_AUTOUPDATER\"\n", 0o755)
 	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /home/cube, updates off 1\n"; got != want {
@@ -965,7 +965,7 @@ func TestClaude9(t *testing.T) {
 // read-only.
 func TestHostPaths(t *testing.T) {
 	t.Parallel()
-	m := scratch(t, "claude9")
+	m := scratch(t, "claude")
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1026,24 +1026,24 @@ func TestHostPaths(t *testing.T) {
 	}
 }
 
-// The built claude9, when there is one: Claude Code itself, in its machine
+// The built claude, when there is one: Claude Code itself, in its machine
 // on the layer the build made, gets an answer from Claude's API. Its key
 // here is none, so the answer is a refusal, and that is enough: Claude Code
 // sent its request to MANIFOLD, which sent it on with the host's key, and
 // the machine never had the key.
-func TestClaude9Built(t *testing.T) {
+func TestClaudeBuilt(t *testing.T) {
 	t.Parallel()
-	if _, err := os.Stat(userShared("claude9", stampFile)); err != nil {
-		t.Skip("claude9 isn't built: bin/cube claude9 assemble")
+	if _, err := os.Stat(userShared("claude", stampFile)); err != nil {
+		t.Skip("claude isn't built: bin/cube claude assemble")
 	}
 	if _, err := net.LookupHost(claudeAPI); err != nil {
 		t.Skipf("the host doesn't resolve %s: %v", claudeAPI, err)
 	}
-	layer, err := filepath.Abs(userShared("claude9", layerDir))
+	layer, err := filepath.Abs(userShared("claude", layerDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := scratch(t, "claude9")
+	m := scratch(t, "claude")
 	if err := os.RemoveAll(m.shared(m.name, layerDir)); err != nil {
 		t.Fatal(err)
 	}

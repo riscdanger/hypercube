@@ -85,6 +85,14 @@ const (
 	added = "hypercube"
 )
 
+// formerNames maps a project home's old schematic name to its plain one;
+// prepare moves the home.
+var formerNames = map[string]string{
+	"claude": "claude9",
+	"dsh":    "ds9",
+	"pi":     "pi9",
+}
+
 // h9Binary returns the h9 to run: $H9, else h9 on $PATH.
 func h9Binary() (string, error) {
 	path, err := exec.LookPath(cmp.Or(os.Getenv("H9"), "h9"))
@@ -1166,6 +1174,20 @@ func (m *machine) prepare() error {
 		}
 		if err := os.WriteFile(filepath.Join(vm, ".gitignore"), []byte("*\n"), 0o644); err != nil {
 			return err
+		}
+	}
+	if old, ok := formerNames[m.name]; ok {
+		oldHome := filepath.Join(m.dir, dataDir, old, homeDir)
+		newHome := m.vm(homeDir)
+		if _, err := os.Stat(newHome); errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Stat(oldHome); err == nil {
+				if err := os.MkdirAll(filepath.Dir(newHome), 0o755); err != nil {
+					return err
+				}
+				if err := os.Rename(oldHome, newHome); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return os.MkdirAll(m.vm(homeDir), 0o755)

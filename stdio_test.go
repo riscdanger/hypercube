@@ -10,7 +10,7 @@ import (
 // input and output. h9's console must pass those bytes as bytes when both
 // ends are pipes, not lines or edited text.
 func TestExecHostStdio(t *testing.T) {
-	m := scratch(t, "ds9")
+	m := scratch(t, "dsh")
 	var want []byte
 	for range 4 {
 		for b := range 256 {

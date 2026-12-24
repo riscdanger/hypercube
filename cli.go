@@ -13,9 +13,8 @@ import (
 )
 
 // Command returns the program, named self, on its arguments: a schematic's
-// name, then a command for its machine. Under a schematic's name, as a link
-// to the program named claude9 is, it is run for that schematic, and every
-// argument is for the machine.
+// name, then a command for its machine. When self is a schematic's name,
+// every argument is for that schematic's machine.
 //
 // Its errors are the caller's to print: a machine's exit status comes back
 // as an *exec.ExitError, and h9 has said why.
@@ -39,12 +38,11 @@ func Command(self string, args []string) *cobra.Command {
 		Long: `Assembles and runs h9 machines for coding harnesses, one machine to a harness,
 on the project it is run in.
 
-A schematic is a file of schematics/, such as claude9.star, and its name is
-the first argument: hypercube claude9 run. The project is the working
+A schematic is a file of schematics/, such as claude.star, and its name is
+the first argument: hypercube claude run. The project is the working
 directory: its HYPER9.star, or its AGENTS.plan, adds lines to the
 schematic's.
-Under a schematic's name, as a link to this program named claude9 is, it is
-"run" for that schematic.
+A binary built for a schematic runs it for every argument: see bin/build.
 
 h9 is $H9, else h9 on $PATH. hypercube's directory is $HYPERCUBE, else the one
 the program is in, else the working directory or one above it.`,
@@ -69,7 +67,7 @@ the program is in, else the working directory or one above it.`,
 		name, args = args[0], args[1:]
 		shown = name
 	}
-	// Usage has the schematic where it goes: hypercube claude9 run.
+	// Usage has the schematic where it goes: hypercube claude run.
 	root.Annotations = map[string]string{cobra.CommandDisplayNameAnnotation: "hypercube " + shown}
 	if args == nil {
 		// Cobra reads os.Args for nil.

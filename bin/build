@@ -4,12 +4,15 @@
 #
 # $ build hypercube              # next to h9: beside $H9, else beside h9 on $PATH
 # $ build hypercube PATH         # at PATH
+# $ SCHEMATIC=claude build hypercube PATH  # a binary for claude's machine
 
 cmd=$1
 shift
+named=0
 if [ $# -gt 0 ]; then
   out=$1
   shift
+  named=1
 else
   h9=$(command -v "${H9:-h9}") || {
     echo "no h9: set \$H9 or put h9 on \$PATH, or name the output: bin/build $cmd PATH" >&2
@@ -17,5 +20,12 @@ else
   }
   out=$(dirname "$h9")/$cmd
 fi
+if [ -n "$SCHEMATIC" ] && [ "$cmd" = hypercube ] && [ "$named" = 0 ]; then
+  echo "SCHEMATIC needs the output PATH: bin/build hypercube PATH" >&2
+  exit 1
+fi
 mkdir -p "$(dirname "$out")" || exit 1
+if [ "$cmd" = hypercube ] && [ -n "$SCHEMATIC" ]; then
+  set -- -ldflags "-X main.schematic=$SCHEMATIC" "$@"
+fi
 go build -o "$out" "$@" "./cmd/$cmd" && echo "wrote $out"
