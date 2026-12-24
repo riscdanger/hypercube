@@ -51,10 +51,12 @@ hyper9(
 dir '~/.hypercube/vm/alpine:#L:ro'
 dir '~/.hypercube/vm/x9/layer:#L:ro'
 tmp '#L:up'
+dir '~/.hypercube/empty:#L/home/op:ro'
 dir ./.hypercube/x9/home:/mnt/home:rw
-bind '/mnt/home:#L/root:c'
+bind '/mnt/home:#L/home/op:c'
 cwd . rw
 deny read ./.env
+env HOME=/home/op
 env TERM=xterm-256color
 env TMPDIR=/tmp
 net outbound

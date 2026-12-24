@@ -5,8 +5,8 @@ bash, read, write and edit run inside an [h9](https://github.com/progrium/hyper9
 from a schematic, while the model, the session and Pi's keys stay on the host.
 
 This is the tool-host case: the machine runs only the agents' tools. Its plan is the permission system (the project at
-`/mnt/term/cwd`, the machine's own home at `/root`, and the network the schematic and the project's `HYPER9.star`
-allow). A connection is `hypercube run <schematic> /root/pi-env serve --token …` in the project folder: h9 with hypercube's
+`/mnt/term/cwd`, the machine's own home at `/home/op`, and the network the schematic and the project's `HYPER9.star`
+allow). A connection is `hypercube run <schematic> /home/op/pi-env serve --token …` in the project folder: h9 with hypercube's
 Linux root, pi-env's daemon for Linux staged in the machine's home, speaking pi-env's protocol over the h9 console's
 standard input and output (bytes as bytes over pipes, as hypercube's `TestExecHostStdio` pins).
 
@@ -19,7 +19,7 @@ standard input and output (bytes as bytes over pipes, as hypercube's `TestExecHo
   the last problem starting it. Its status is `unavailable` after a failed start, until one works.
 - **The machine's folder**: a session on it works at `/mnt/term/cwd`, the project; that is also its home, so a session
   started "home" there works in the project. The project's files land on the host; writes elsewhere in the machine are
-  in memory and last one run, but `/root` is the project's `.hypercube/<schematic>/home`, kept between runs.
+  in memory and last one run, but `/home/op` is the project's `.hypercube/<schematic>/home`, kept between runs.
 - **Connections**: the server's keeper starts the machine at its first reach (so Files, terminals and a session's
   location check its folder); each session's worker makes its own connection for its agents' tools. Both stage
   pi-env's daemon from Pi Roam's shipped Linux daemon (`piEnvDaemons`) into the project's

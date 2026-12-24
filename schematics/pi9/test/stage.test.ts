@@ -35,7 +35,7 @@ function target(change: Partial<HypercubeTarget> = {}): HypercubeTarget {
 	};
 }
 
-it("stages the daemon at /root/pi-env, executable, and the project's data folder ignores itself", () => {
+it("stages the daemon at /home/op/pi-env, executable, and the project's data folder ignores itself", () => {
 	assert.equal(stageDaemon(target()), MACHINE_DAEMON);
 	const data = path.join(tmp, "project", ".hypercube");
 	assert.equal(readFileSync(path.join(data, ".gitignore"), "utf8"), "*\n");

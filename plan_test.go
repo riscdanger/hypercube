@@ -112,6 +112,9 @@ func scratch(t *testing.T, name string) *machine {
 	if err := os.MkdirAll(m.vm(homeDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(m.empty(), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	layer, project := m.shared(name, layerDir, "etc"), m.vm(filepath.Join(projectDir, "etc"))
 	for file, data := range map[string]string{
 		projectCubeFile:                     repoFile(t, projectCubeFile),
@@ -925,13 +928,13 @@ func TestBareProject(t *testing.T) {
 const claudeAPI = "api.anthropic.com"
 
 // claude9's plan runs the claude of its layer, in the repository, with
-// /root as its home, and reaches Claude's API.
+// /home/op as its home, and reaches Claude's API.
 func TestClaude9(t *testing.T) {
 	t.Parallel()
 	m := scratch(t, "claude9")
 	writeFile(t, filepath.Join(m.shared(m.name, layerDir), "usr", "bin", "claude"),
 		"#!/bin/sh\necho \"claude in $PWD, home $HOME, updates off $DISABLE_AUTOUPDATER\"\n", 0o755)
-	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /root, updates off 1\n"; got != want {
+	if got, want := guest(t, m), "claude in /mnt/term/cwd, home /home/op, updates off 1\n"; got != want {
 		t.Errorf("the plan's run line printed %q, not %q", got, want)
 	}
 	sh := func(script string) string { return guest(t, m, "sh", "-c", script) }

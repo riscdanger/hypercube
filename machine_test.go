@@ -140,9 +140,11 @@ func TestPlan(t *testing.T) {
 dir ~/.hypercube/vm/alpine:#L:ro
 dir ~/.hypercube/vm/x9/layer:#L:ro
 tmp '#L:up'
+dir ~/.hypercube/empty:#L/home/op:ro
 dir ./.hypercube/x9/home:/mnt/home:rw
-bind /mnt/home:#L/root:c
+bind /mnt/home:#L/home/op:c
 cwd . rw
+env HOME=/home/op
 memory 4G
 env TERM=xterm
 env LANG=C.UTF-8
@@ -172,11 +174,13 @@ run claude
 		"dir '" + dir + "/.hypercube/vm/alpine:#L:ro'\n" +
 		"dir '" + dir + "/.hypercube/vm/x9/layer:#L:ro'\n" +
 		"tmp '#L:up'\n" +
+		"dir '" + dir + "/.hypercube/empty:#L/home/op:ro'\n" +
 		"dir ./.hypercube/x9/home:/mnt/home:rw\n"
 
 	// A bare directory.
-	if got, want := text(false), roots+`bind '/mnt/home:#L/root:c'
+	if got, want := text(false), roots+`bind '/mnt/home:#L/home/op:c'
 cwd . rw
+env HOME=/home/op
 memory 4G
 env TERM=xterm
 env LANG=C.UTF-8
@@ -212,8 +216,9 @@ env COLORTERM=truecolor
 dir './.hypercube/x9/project:#L:ro'
 
 # schematics/x9/AGENTS.plan
-bind '/mnt/home:#L/root:c'
+bind '/mnt/home:#L/home/op:c'
 cwd . rw
+env HOME=/home/op
 env TERM=xterm
 run claude
 

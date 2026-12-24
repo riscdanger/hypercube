@@ -73,7 +73,12 @@ const (
 	toolsDir    = "tools"
 	cacheMount  = "/srv"
 	sharedCache = "~/" + dataDir + "/" + cacheDir
-	homeDir     = "home" // the machine's /root
+	homeDir     = "home" // the project's directory of the machine's home
+	homeAt      = "/home/op"
+	// emptyDir, in the user's dataDir, is the empty tree the machine's
+	// home is hung under in #L, which needs a name there for the bind.
+	emptyDir    = "empty"
+	sharedEmpty = "~/" + dataDir + "/" + emptyDir
 
 	// added is what a line of a plan is from when no file holds it.
 	added = "hypercube"
@@ -222,6 +227,12 @@ func (m *machine) shared(elem ...string) string {
 // cache returns the path of the user's cacheDir.
 func (m *machine) cache() string {
 	return filepath.Join(m.data, cacheDir)
+}
+
+// empty returns the directory the empty tree a home is hung under comes
+// from.
+func (m *machine) empty() string {
+	return filepath.Join(m.data, emptyDir)
 }
 
 // prepareBuild makes what a machine that builds a layer mounts of the
@@ -698,9 +709,9 @@ func (m *machine) hostGitConfig(key string) string {
 }
 
 // rooted returns p with the roots every project shares named by their
-// paths in the user's sharedDir, and its cacheDir by its path. A
-// schematic's plan names them as sharedRoots and sharedCache do, the same
-// for every user: its base, its own layer, and the cache.
+// paths in the user's sharedDir, and its cacheDir and empty tree by their
+// paths. A schematic's plan names them as sharedRoots and sharedCache do,
+// the same for every user: its base, its own layer, and the cache.
 func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 	if strings.Contains(m.data, ":") {
 		return p, fmt.Errorf("hypercube's data is in %s, and a plan's dir line can't name a path with a ':'", m.data)
@@ -709,6 +720,7 @@ func (m *machine) rooted(p plans.Builder) (plans.Builder, error) {
 		sharedRoots + baseDir:                     m.shared(baseDir),
 		sharedRoots + path.Join(m.name, layerDir): m.shared(m.name, layerDir),
 		sharedCache:            m.cache(),
+		sharedEmpty:            m.empty(),
 		sharedRoots + toolsDir: m.shared(toolsDir),
 	}
 	return p.Map(func(l plans.Line) plans.Line {
@@ -856,9 +868,12 @@ func isEnvName(s string) bool {
 }
 
 // prepare makes what the plans mount of the project's dataDir: the home,
-// which is the user's to empty or remove. A dataDir it makes ignores itself
-// in git.
+// which is the user's to empty or remove, and the empty tree the home is
+// hung under. A dataDir it makes ignores itself in git.
 func (m *machine) prepare() error {
+	if err := os.MkdirAll(m.empty(), 0o755); err != nil {
+		return err
+	}
 	vm := filepath.Join(m.dir, dataDir)
 	if _, err := os.Stat(vm); errors.Is(err, fs.ErrNotExist) {
 		if err := os.Mkdir(vm, 0o755); err != nil {

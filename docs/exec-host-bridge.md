@@ -22,7 +22,7 @@ DSH host
   ds9 provider
     spawns: hypercube ds9 run
       h9 machine
-        node /root/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
+        node /home/op/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
           project files at /mnt/term/cwd
              ^
              |
@@ -58,7 +58,7 @@ The model API is reached from the host, not from this machine.
 The machine's run line is:
 
 ```
-node /root/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
+node /home/op/dsh-daemon.js serve --stdio --ripgrep /usr/bin/rg
 ```
 
 Node 24 is the prerequisite that forces a base decision.
@@ -77,7 +77,7 @@ The provider resolves `daemon.js` from its own `@deepseek-ai/dsh-exec-host` depe
 <project>/.hypercube/ds9/home/dsh-daemon.js
 ```
 
-That directory is the machine's `/root`, so the run line above finds it.
+That directory is the machine's `/home/op`, so the run line above finds it.
 When `<project>/.hypercube` does not exist, the provider creates it with the same `*` `.gitignore` hypercube would create, so the staged daemon never becomes an untracked project file.
 The staging step belongs behind one small function with a test, because it reaches into hypercube's data-directory convention.
 
@@ -143,8 +143,8 @@ The bundle also carries the display metadata the DSH docs require: `locale/en.js
 5. Run a file read first, then a shell command, then `glob` or `grep`.
 
 The machine's project lives at `/mnt/term/cwd`, so that is the directory to pick even though the host path is different.
-The daemon reports its home as `/root`.
-Leave `HOME` alone for the first version; make the picker start in the project only if the extra typing is a real problem.
+The daemon reports its home as `/home/op`, which hypercube sets `HOME` to.
+Make the picker start in the project only if the extra typing is a real problem.
 
 ## Contract and boundaries
 
@@ -262,7 +262,7 @@ What is not verified by the plan alone:
 
 - Does the Desktop profile accept a local bundle through **Plugins** > **Add plugin** with the client UI row included, or should the bundle be split into a host-only provider and a UI switch?
 - Is `hypercube run`'s signal handling sufficient to end h9 reliably when DSH closes the channel, or does this need a dedicated stdio bridge command?
-- Should the first version set the machine's `HOME` to `/mnt/term/cwd` to open the directory picker in the project?
+- Should the picker start in the project rather than the machine's `/home/op`?
 - Is a single host per project better than one machine mounting several project trees?
 - Should the provider also stage a pinned Linux ripgrep, or is Alpine's `ripgrep` acceptable for DSH's search tools?
 

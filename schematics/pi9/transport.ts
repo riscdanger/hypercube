@@ -1,5 +1,5 @@
 // A pi-env connection's byte stream, through a hypercube machine: hypercube is started in the project folder on the
-// schematic with pi-env's daemon as the machine's program (`hypercube run <schematic> /root/pi-env`), and its standard
+// schematic with pi-env's daemon as the machine's program (`hypercube run <schematic> /home/op/pi-env`), and its standard
 // input and output are the daemon's. h9's console passes bytes as bytes when both ends are pipes (hypercube's
 // TestExecHostStdio), so the framed protocol goes through as it is. Only Node's own modules: both facets import this.
 

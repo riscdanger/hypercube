@@ -800,18 +800,21 @@ func newCube(name, file string, parts []*spec) (*cube, error) {
 	}
 
 	// The machine. Its root is Alpine and the harness's layer, read-only,
-	// under a layer in memory that ends with it. /root is the project's
-	// home, mounted beside the root and bound in: mounted in the root, its
-	// writes would go to the layer in memory.
+	// under a layer in memory that ends with it. The machine's home is the
+	// project's, mounted beside the root and bound in at homeAt: mounted in
+	// the root, its writes would go to the layer in memory. The empty tree
+	// gives the bind a name in the root.
 	base, harness := sharedRoots+baseDir, sharedRoots+path.Join(name, layerDir)
 	p := plans.New().From(added).
 		Dir(base, "#L", plans.RO).
 		Dir(harness, "#L", plans.RO).
 		Tmp("#L", plans.Up).
+		Dir(sharedEmpty, "#L"+homeAt, plans.RO).
 		Dir("./"+path.Join(dataDir, name, homeDir), "/mnt/home", plans.RW).
-		Bind("/mnt/home", "#L/root", "c").
+		Bind("/mnt/home", "#L"+homeAt, "c").
 		Cwd(".", plans.RW).
 		DenyRead("./.env").
+		Env("HOME", homeAt).
 		Env("TERM", "xterm-256color").
 		Env("LANG", "C.UTF-8").
 		Env("TMPDIR", "/tmp")
